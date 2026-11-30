@@ -559,14 +559,14 @@
             if ((limit - a.advY) * inward > 0) a.advY += inward * Math.min((limit - a.advY) * inward, 0.25 * dt);
           }
           yT = a.advY;
-          vT = vRef + PASS_DV;
+          vT = vRef + (a.passSlow ? 0.4 : PASS_DV);
           // Pass a limited number of riders while unsheltered, then tuck into the nearest sheltered slot
           // (behind a rider just ahead, towards the middle of the group), from where it may move up again later.
           if (a.d > 0.9 && a.advAhead) {
             for (const id of a.advAhead) if (R[id].x < a.x - 0.5) a.advPassed.add(id);
           }
           // The limit (a.passLimit) falls from 10 riders at compact-static speeds to 0 at PCR_i = d.
-          if (a.mode === 'advance' && a.advAhead && a.advPassed.size >= Math.max(1, a.passLimit)) {
+          if (a.mode === 'advance' && a.advAhead && a.advPassed.size >= (a.passSlow ? 1 : Math.max(1, a.passLimit))) {
             // The slot is a little ahead (behind a rider 1.1–2.4 bike lengths ahead), so the rider angles forward into it.
             const near = g.members.filter(b => b !== a && b.mode === 'ride' && !(b.easeT > 0) && !b.merging && b.x - a.x > BIKE + 0.9 && b.x - a.x < BIKE + 4.5)
               .sort((p, q) => Math.abs(p.y - g.meanY) - Math.abs(q.y - g.meanY));
@@ -574,7 +574,7 @@
             a.mode = 'ride'; a.modeT = 0;
             if (free) { a.merging = true; a.mergeTo = free.id; } else { a.holdY = a.y; a.centreT = 10; }
           }
-          if (a.mode === 'advance' && (!a.canPass || a.x >= leader.x - 2.5 || a.modeT > 45)) { a.mode = 'ride'; a.modeT = 0; a.holdY = a.y; a.centreT = 10; }   // then ease toward the middle and hold
+          if (a.mode === 'advance' && ((!a.canPass && !(a.passSlow && a.capacity > 0)) || a.x >= leader.x - 2.5 || a.modeT > 45)) { a.mode = 'ride'; a.modeT = 0; a.holdY = a.y; a.centreT = 10; }   // then ease toward the middle and hold
         }
 
         if (a.mode === 'bridge') {
@@ -611,14 +611,21 @@
           }
 
           // Voluntary moving up (convective mixing) needs exposed reserve and motivation.
-          // Held up by a slowing wheel: a rider with capacity directly behind a rider who is decelerating (swinging
-          // off, easing back, or simply slower than the group) steps out and goes past when there is room, rather
-          // than slowing with it and being pushed back down the line.
-          const sw = a.wheel >= 0 ? R[a.wheel] : null;
-          const heldUp = !stuck && a.mode === 'ride' && !a.merging && a !== leader && sw && sw.group === a.group &&
-            isFinite(a.dw) && a.dw < 2.5 && Math.abs(sw.y - a.y) < 0.6 && a.canPass && a.capacity > 0 && !a.losing &&
-            (sw.mode === 'pulloff' || sw.easeT > 0 || sw.losing || sw.v < vRef - 0.3);
-          if (!stuck && a.mode === 'ride' && a !== leader && a.canPass && !a.losing &&
+          // Held up by a rider drifting back: wherever a rider is close behind another (in a line or anywhere in the
+          // bunch: the nearest rider ahead within 2.5 m and less than 0.8 m to the side) and that rider is drifting
+          // backward through the group (swinging off after a turn, easing back, or losing the wheel), a rider who can ride the group's speed in the wind within its MSO (capacity > 0) steps to a free
+          // side and goes past, rather than slowing with it and being pushed back. Riders without that capacity stay
+          // behind (the passing rule behind the stretched phase). A rider that is merely a little slower for a moment,
+          // as when a line concertinas, does not count: passing then makes the strong riders weave through the line.
+          let sw = null, swGap = 2.5;
+          for (const b of g.members) {
+            if (b === a || Math.abs(b.y - a.y) >= 0.8) continue;
+            const gap = b.x - a.x - BIKE;
+            if (gap > -0.3 && gap < swGap) { swGap = gap; sw = b; }
+          }
+          const heldUp = !stuck && a.mode === 'ride' && !a.merging && a !== leader && sw && a.capacity > 0 && !a.losing &&
+            (sw.mode === 'pulloff' || sw.easeT > 0 || sw.losing);
+          if (!stuck && a.mode === 'ride' && a !== leader && !a.losing && (heldUp || a.canPass) &&
               (heldUp || (a.passLimit >= 1 && (a.fatigue < 0.05 || (a.reint && a.wbal / a.wcap > 0.35))))) {
             const rank = g.members.indexOf(a) / Math.max(1, g.members.length - 1);
             // Riders with spare capacity want to be near the front: the further back, and the more reserve, the more
@@ -637,7 +644,7 @@
             const spark = this.sparkDue && a.group === 0 && a.capacity > 0.3 && c.urge > 0;   // urge 0: nobody moves up
             // Room to step out: nobody alongside (within a bike length) between this rider and the lane 0.9 m over.
             const sideFree = sd => Math.abs(a.y + sd * 0.9) <= ROAD && !g.members.some(b => b !== a &&
-              Math.abs(b.x - a.x) < BIKE + 0.2 && (b.y - a.y) * sd > 0.05 && (b.y - a.y) * sd < 1.3);
+              Math.abs(b.x - a.x) < BIKE + 0.2 && (b.y - a.y) * sd > 0.45 && (b.y - a.y) * sd < 1.3);
             const offMid = a.y - g.meanY;
             const outSide = Math.abs(offMid) > 0.3 ? Math.sign(offMid) : 0;
             const startSide = outSide && sideFree(outSide) ? outSide
@@ -657,7 +664,9 @@
               a.outside = outSide !== 0 && a.side === outSide;
               if (Math.abs(a.y + a.side * 0.9) > ROAD) a.side = -a.side;
               a.advY = clamp(a.y + a.side * 0.9, -ROAD, ROAD); a.advSteps = 0;
+              a.passSlow = heldUp;   // going round a slower rider: the group's speed (+0.4 m/s) is enough
               a.advAhead = g.members.filter(b => b !== a && b.x > a.x + 0.5).map(b => b.id); a.advPassed = new Set();
+              if (heldUp) a.advAhead = [sw.id];   // and only that rider is passed, then the rider tucks back in
             }
           }
 
