@@ -113,7 +113,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);font:13
 <p><b>Surging.</b> As the speed rises, effort goes up and the reshuffling continues: the bunch is accelerating and reorganising.</p>
 <p><b>Strung out.</b> Above about 41 km/h the weaker riders are close to their limits. They can follow a wheel but no longer pass, so the bunch narrows into a long single-file line.</p>
 <p><b>Breaking apart.</b> Push the speeds above about 45 km/h and even full drafting is not enough for the weakest riders: gaps open, and the bunch splits into groups.</p>
-<p><b>Strung out and tired.</b> Watch the speed come back down. At speeds where the bunch was surging on the way up, it now stays strung out: riders have used up their reserves and cannot move up. The two strips in the phase chart differ. The state of the bunch depends on its history as well as its speed: <em>hysteresis</em>.</p>
+<p><b>Strung out and tired.</b> Watch the speed come back down. At speeds where the bunch was surging on the way up, it now stays strung out: riders settled on a wheel keep their place until passing is easy again, so the line breaks up more slowly than it formed. The two strips in the phase chart differ. The state of the bunch depends on its history as well as its speed: <em>hysteresis</em>.</p>
 
 <h2>The math</h2>
 <p>The phases are identified with two numbers, measured once a second.</p>
@@ -148,7 +148,7 @@ const PH = {
   Da: ['Surging', 'Someone attacks and the bunch reshuffles.', '#4a7fc1'],
   Dd: ['Easing off', 'The pace falls and the bunch reshuffles.', '#8f74c4'],
   S: ['Strung out', 'Close to their limits, riders line up single file. Few can pass others.', '#e3a33b'],
-  Sf: ['Strung out and tiring', 'The pace is easing, but the line holds: riders are too tired to move up.', '#c0692a'],
+  Sf: ['Strung out and tiring', 'The pace is easing, but the line holds: riders stay on their wheels rather than move up.', '#c0692a'],
   Dcp: ['Breaking apart', 'Too fast to hold a wheel: gaps open and the bunch splits.', '#c23b3b'],
   Transitional: ['In between', 'Between the named phases.', '#c9cfd1']
 };
@@ -160,7 +160,7 @@ const view = {};
 
 function newMap() { const n = Math.round((MAP_HI - MAP_LO) / BIN); map = { up: new Array(n).fill(null), down: new Array(n).fill(null) }; }
 function cond() {
-  return { speedKmh: speedNow, grade: 0, d0: 0.62, draft: 'netlogo', reserve: true, lull: true, urge: 1.2,
+  return { speedKmh: speedNow, grade: 0, d0: 0.62, draft: 'netlogo', reserve: false, lull: true, urge: 1.2,
     width: ROAD, epsFloor: 0, rejoin: 'auto', sRule: 'line', pcrBasis: 'scheduled' };
 }
 function reset() {

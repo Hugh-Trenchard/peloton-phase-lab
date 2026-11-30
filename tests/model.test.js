@@ -107,7 +107,7 @@ function run(opts, cond, secs = 240) {
   return s;
 }
 const mean = (s, k, from = 60) => { const r = s.rows.slice(from); return r.reduce((a, q) => a + q[k], 0) / r.length; };
-const base = { grade: 0, d0: 0.62, draft: 'olds', reserve: true, urge: 0.6 };
+const base = { grade: 0, d0: 0.62, draft: 'olds', reserve: false, urge: 0.6 };   // MSO only (no W′), as in the paper
 const easy = run({ n: 16, msoMode: 'pool' }, Object.assign({}, base, { speedKmh: 34 }));
 const hard = run({ n: 16, msoMode: 'pool' }, Object.assign({}, base, { speedKmh: 42 }));
 test('Low demand: one compact, mixing group', () => {
@@ -170,9 +170,9 @@ test('Overlap correction never moves a rider backwards (several overlapping ride
       assert(r.riders.every((q, i) => q.x >= px[i])); }
   }
 });
-test('W′ off: nobody exceeds MSO', () => {
-  const s = run({ n: 12, msoMode: 'pool' }, Object.assign({}, base, { speedKmh: 44, reserve: false }), 60);
-  assert(s.riders.every(r => r.P <= r.mso + 1e-6));
+test('MSO only: nobody but a group\'s front rider exceeds MSO', () => {
+  const s = run({ n: 12, msoMode: 'pool' }, Object.assign({}, base, { speedKmh: 44 }), 60);
+  assert(s.riders.every(r => r.mode === 'pull' || r.P <= r.mso + 1e-6));
 });
 test('Deterministic for a given seed', () => {
   const a = run({ n: 12, msoMode: 'pool', seed: 7 }, Object.assign({}, base, { speedKmh: 40 }), 60);

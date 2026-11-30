@@ -15,7 +15,9 @@
  *    (CdA 0.32 m², Crr 0.004, air density 1.226 kg/m³, rider + bike 75 kg, no wind).
  *  - Drafting from Olds' formula (Eq. 5) with the NetLogo draft cones (60° / 10°).
  *  - NetLogo cohesion and separation rules, plus a drift toward the middle of the road.
- *  - A short-term anaerobic reserve (W′ balance), so riders can exceed MSO for a while, then must recover.
+ *  - Riders limited by MSO alone, as in the paper: a following rider keeps up and closes gaps while its PCR at the
+ *    target speed (ideal shelter d) is ≤ 1, and passes only if exposed power stays ≤ MSO; a group's front rider
+ *    holds the set pace for its turn. An optional short-term reserve (W′ balance, cond.reserve) is off by default.
  *  - Pulls at the front, moving up (with the passing rule behind the stretched phase), gap closing, splits,
  *    chasing, getting back in and tactical waiting: this model's own rider rules.
  *  - PCR (Eq. 4), ahead-counts, X, Cx* and CxP* sampled at 1 Hz, and the paper's Section 2.8 phase labels
@@ -127,7 +129,7 @@
       this.events = [];
       this.lastGroupOf = null;
       this.metric = { pcr: 0, cx: 1, cxp: 0, delta: 0, x: 0 };
-      this.cond = { speedKmh: o.speedKmh, grade: 0, d0: 0.62, draft: 'netlogo', reserve: true, urge: 0.5, width: 15, rejoin: 'auto',
+      this.cond = { speedKmh: o.speedKmh, grade: 0, d0: 0.62, draft: 'netlogo', reserve: false, urge: 0.5, width: 15, rejoin: 'auto',
         sRule: 'line', pcrBasis: 'scheduled', lull: true };
       this.road = ROAD - 0.3;
       this.findGroups();
@@ -340,7 +342,7 @@
           if (r === leader && r.mode !== 'pull') {
             // In a lull nobody wants to come through: pulls last longer (up to ~3×) when activity is low and the group relaxed.
             const lullPull = c.lull === false ? 1 : 1 + 2 * g.lullK * (1 - (this.activity ?? 1));
-            r.mode = 'pull'; r.modeT = 0; r.pullLimit = (15 + 15 * this.rng()) * lullPull;
+            r.mode = 'pull'; r.modeT = 0; r.pullLimit = r.pullLimit0 = (15 + 15 * this.rng()) * lullPull;
           } else if (r !== leader && r.mode === 'pull') {
             r.mode = 'ride'; r.modeT = 0;
           }
@@ -451,11 +453,20 @@
             Plim = (c.reserve && gapAhead < 40 && wfrac > 0.25) ? Pmax : a.mso;
             a.chasing = a.chasing || Plim > a.mso;
           }
+          // Without W′ (MSO only): a group's front rider holds the requested pace for its turn even when the exposed
+          // power is above its MSO, as in the paper, where P_front is the power of the set pace and only sheltered
+          // riders are limited by MSO (PCR_i = P_front × d / MSO_i). Riders over MSO at the front take short turns
+          // (cantHold, below). Going faster than the pace at the front (bridging, chasing) is limited by MSO.
+          if (!c.reserve && g.members.length > 1) Plim = Math.max(a.mso, a.d * Pexp(Math.min(vT, vPace)));
           // Pull until W′ falls to 70 % in a relaxed bunch, to 40 % when the group is lined out at threshold (strong
           // riders drive for longer, so the line rotates less, as in stretched racing).
           // While chasing, a puller holds its short turn and swings off early only when nearly spent (15 % W′).
           const tooTired = c.reserve && wfrac < (a.chasing ? 0.15 : 0.7 - 0.3 * (1 - g.relax));
-          const cantHold = !c.reserve && Pexp(a.v) > a.mso && a.modeT > 6;
+          // Without W′, a front rider over its MSO at the pace takes a shorter turn: the turn shrinks with the square
+          // of MSO / front power (e.g. about 60 % of a normal turn at 80 % of the power needed), never under 5 s, so
+          // strong riders drive for longer and the line rotates less near threshold.
+          const cantHold = false;
+          if (!c.reserve) { const f = Math.min(1, a.mso / Pexp(vPace)); a.pullLimit = Math.min(a.pullLimit, Math.max(5, (a.pullLimit0 || a.pullLimit) * f * f)); }
           // Riders who cannot sustain the front take only a token turn before swinging off.
           if (Pexp(vPace) > 1.4 * a.mso) a.pullLimit = Math.min(a.pullLimit, 8);   // token turn only if far over MSO
           // While chasing, share the work: through and off after 8–12 s on the front.
@@ -778,7 +789,23 @@
         const Pres = a.d * Pexp(v);
         let Pcmd = Pres + PHYS.mass * v * (p.vT - v) / 1.2;
         let acc;
-        if (Pcmd < 0) { Pcmd = 0; acc = Math.max(-3, (p.vT - v) / 0.6); }
+        if (!c.reserve) {
+          // MSO only (no W′), as in the NetLogo model and the paper: the limit is the steady power a speed needs at
+          // the rider's current shelter, d × P(v) ≤ MSO. A rider may speed up to any speed it could sustain where it
+          // is (to close a gap, or to pass when exposed), and the brief extra effort of changing speed is not
+          // charged, just as NetLogo moves riders to their new positions at no cost. A rider whose shelter is no
+          // longer enough for the group's speed (d × P(v) > MSO) slows to what it can sustain and drifts off.
+          // A rider following in the group is judged as the paper judges it, on ideal shelter (d₀): it can keep with
+          // the group and close gaps whenever its PCR at the target speed is ≤ 1, even if it has slipped a little off
+          // the wheel (NetLogo's cohesion closes such gaps at no cost). Riders out in the wind on purpose (moving up,
+          // bridging) are judged on their actual shelter, so they pass only within MSO.
+          const dCap = a.mode === 'ride' ? Math.min(a.d, c.d0) : a.d;
+          const vCap = Peloton.speedForPower(p.Plim, Math.max(0.05, dCap), grade);
+          const vGoal = Math.min(p.vT, vCap);
+          acc = vGoal >= v ? Math.min(2, (vGoal - v) / 1.2) : Math.max(-3, (vGoal - v) / 0.6);
+          Pcmd = Math.min(dCap * Pexp(Math.max(0.5, Math.min(v, vCap))), p.Plim);   // reported: steady power at this speed
+        }
+        else if (Pcmd < 0) { Pcmd = 0; acc = Math.max(-3, (p.vT - v) / 0.6); }
         else {
           Pcmd = Math.min(Pcmd, p.Plim);
           acc = (Pcmd - Pres) / (PHYS.mass * v);

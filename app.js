@@ -43,7 +43,7 @@
   function cond() {
     return {
       speedKmh: +$('pace').value, grade: +$('grade').value, d0: +$('draft').value,
-      draft: 'netlogo', reserve: true, lull: $('lull').checked, urge: +$('urge').value, width: TRACK_WIDTH,
+      draft: 'netlogo', reserve: false, lull: $('lull').checked, urge: +$('urge').value, width: TRACK_WIDTH,
       epsFloor: 0, rejoin: $('rejoin').value,
       sRule: 'line',   // stretched: single-file line of ≥ 4 riders and ≥ 40 % of the group (embedded, see model.js)
       pcrBasis: $('pcrBasis').value
@@ -92,7 +92,7 @@
       set: { pace: 34, grade: 0, urge: 1.2 },
       run: t => (t < 15 ? 34 : t < 45 ? 34 + 8 * (t - 15) / 30 : t < 105 ? 42 : t < 135 ? 42 - 8 * (t - 105) / 30 : 34), end: 165,
       text: t => `Surge, then ease · ${t < 45 ? 'ramping up' : t < 105 ? 'holding 42 km/h: expect S' : t < 135 ? 'easing: the line persists, expect Sf' : 'recovered pace: expect Ccl'} · ${Math.floor(t)} / 165 s`,
-      done: 'Cycle complete · look along the phase ribbon for S → Sf → Ccl, or repeat with W′ off.'
+      done: 'Cycle complete · look along the phase ribbon for S → Sf → Ccl.'
     },
     climb: { set: { pace: 38, grade: 2, urge: 1.2 }, text: 'Climb 2% hill · 38 km/h uphill: about +59 % front power. Click again to return to the flat.' }
   };
@@ -274,7 +274,6 @@
       const g2 = row.groupData[1];
       parts.push(`${row.groups} groups on the road; the next group (${g2.size} rider${g2.size > 1 ? 's' : ''}) is ${g2.gapS.toFixed(1)} s behind.`);
     }
-    if (!c.reserve) parts.push('W′ is off: nobody can exceed MSO.');
     return parts.join(' ');
   }
 
@@ -300,7 +299,7 @@
       return `<tr><td><i style="background:${riderColor(a.id)}"></i>${a.id + 1}</td><td>${a.mso.toFixed(0)}</td>` +
         `<td><i style="background:${groupColor(a.group)}"></i>${a.group + 1}</td><td>${s.status}</td>` +
         `<td>${s.speedKmh.toFixed(1)}</td><td class="${s.localRatio > 1 ? 'over' : ''}">${s.localRatio.toFixed(2)}</td>` +
-        `<td>${c.reserve ? Math.round(s.wFrac * 100) + ' %' : '—'}</td><td>${s.d.toFixed(2)}</td>` +
+        `<td>${s.d.toFixed(2)}</td>` +
         `<td class="${s.pcr > 1 ? 'over' : ''}">${s.pcr.toFixed(3)}</td><td>${th.pass.toFixed(1)}</td><td>${th.sheltered.toFixed(1)}</td></tr>`;
     }).join('');
     const pace = c.speedKmh;
@@ -421,7 +420,7 @@
     } else if (mode === 'pcrq') {
       html += [['PCR ≤ 0.488 (low)', 0], ['0.488–0.738 (mid)', 1], ['0.738–1 (high)', 2], ['> 1 (decoupled, Dcp)', 3]]
         .map(([t, i]) => `<span><i class="disc" style="background:${th.quart[i]}"></i>${t}</span>`).join('');
-    } else if (mode === 'effort') html += [['Below threshold (< 90 % of MSO)', 0], ['At threshold (90–100 %)', 1], ['Over threshold (> MSO, spending W′)', 2]].map(([t, i]) => `<span><i class="disc" style="background:${th.effort[i]}"></i>${t}</span>`).join('');
+    } else if (mode === 'effort') html += [['Below threshold (< 90 % of MSO)', 0], ['At threshold (90–100 %)', 1], ['Over MSO (only a front rider on its turn)', 2]].map(([t, i]) => `<span><i class="disc" style="background:${th.effort[i]}"></i>${t}</span>`).join('');
     else if (mode === 'single') html += `<span><i class="disc" style="background:${th.single}"></i>All riders</span>`;
     else if (mode === 'group') html += `<span><i class="disc" style="background:${groupColor(0)}"></i>Lead group</span><span><i class="disc" style="background:${groupColor(1)}"></i>Group 2</span><span><i class="disc" style="background:${groupColor(2)}"></i>Group 3</span><span><i class="disc" style="background:${groupColor(3)}"></i>Later groups</span>`;
     else html += `<span>Disc colour identifies each rider (NetLogo colours)</span>`;
@@ -762,11 +761,10 @@
     'easing back': 'Easing back through the bunch (convective circulation)',
     'moving up': 'Moving up: has the exposed capacity to pass',
     'cannot pass': 'Cannot pass: moving up into the wind would exceed MSO',
-    'recovering': 'Recovering: W′ depleted, holding the wheel',
     'losing wheel': 'Losing the wheel: gap opening',
     'bridging': 'Bridging across a gap',
     'on the limit': 'On the limit: above MSO to hold the wheel',
-    'chasing': 'Dropped, chasing back with W′',
+    'chasing': 'Dropped, chasing back',
     'dropped': 'Dropped, riding alone',
     'free': 'Sheltered, with capacity to move up'
   };
@@ -837,14 +835,14 @@
   function needRows() { if (!sim.rows.length) { $('scenario').textContent = 'Run for at least one simulated second before exporting.'; return false; } return true; }
   $('csv').onclick = () => {
     if (!needRows()) return;
-    const keys = ['t', 'seed', 'speedKmh', 'grade', 'd', 'n', 'draft', 'reserve', 'lull', 'activity', 'pcr', 'pacePCR', 'cx', 'cxp', 'delta', 'x', 'dPCRs', 'move', 'phase', 'phasePaper', 'groups', 'leadSize', 'dropped', 'leadLength', 'leadWidth', 'singleFile', 'locked', 'leadPCR', 'leadCoreWidth', 'leadLine', 'leadStretched', 'rule', 'pcrBasis', 'pcrFront', 'frontKmh'];
-    download('peloton-experiment.csv', ['time_s,seed,pace_kmh,grade_pct,drafting_coefficient,riders,shelter_model,w_prime,PCR,PCR_at_pace,Cx_star,CxP_star,delta_PCR_raw,local_position_changes,delta_PCR_smoothed,movement,phase,phase_paper_rule,groups,lead_group_size,riders_behind,lead_length_m,lead_width_m,lead_single_file_share,lead_cannot_pass,lead_PCR,lead_core_width_m,lead_stretched,phase_rule,PCR_basis,PCR_front_rider_basis,front_rider_speed_kmh',
+    const keys = ['t', 'seed', 'speedKmh', 'grade', 'd', 'n', 'draft', 'lull', 'activity', 'pcr', 'pacePCR', 'cx', 'cxp', 'delta', 'x', 'dPCRs', 'move', 'phase', 'phasePaper', 'groups', 'leadSize', 'dropped', 'leadLength', 'leadWidth', 'singleFile', 'locked', 'leadPCR', 'leadCoreWidth', 'leadLine', 'leadStretched', 'rule', 'pcrBasis', 'pcrFront', 'frontKmh'];
+    download('peloton-experiment.csv', ['time_s,seed,pace_kmh,grade_pct,drafting_coefficient,riders,shelter_model,PCR,PCR_at_pace,Cx_star,CxP_star,delta_PCR_raw,local_position_changes,delta_PCR_smoothed,movement,phase,phase_paper_rule,groups,lead_group_size,riders_behind,lead_length_m,lead_width_m,lead_single_file_share,lead_cannot_pass,lead_PCR,lead_core_width_m,lead_stretched,phase_rule,PCR_basis,PCR_front_rider_basis,front_rider_speed_kmh',
       ...sim.rows.map(q => keys.map(k => q[k] === null || q[k] === undefined ? '' : (typeof q[k] === 'number' ? +q[k].toFixed(5) : q[k])).join(','))]);
   };
   $('riderCsv').onclick = () => {
     if (!needRows()) return;
-    const lines = ['time_s,cyclist,MSO_W,group,status,x_m,y_m,speed_kmh,power_W,power_over_MSO,w_prime_left,drafting_d,PCR,PCR_front_rider_basis,PCR_selected_pace,can_pass'];
-    sim.rows.forEach(q => q.riders.forEach(r => lines.push([q.t, r.id, r.mso.toFixed(1), r.group, r.status, r.x.toFixed(2), r.y.toFixed(2), r.speedKmh.toFixed(2), r.power.toFixed(1), r.localRatio.toFixed(4), r.wFrac.toFixed(3), r.d.toFixed(4), r.pcr.toFixed(4), r.pcrFront.toFixed(4), r.pcrSched.toFixed(4), r.canPass].join(','))));
+    const lines = ['time_s,cyclist,MSO_W,group,status,x_m,y_m,speed_kmh,power_W,power_over_MSO,drafting_d,PCR,PCR_front_rider_basis,PCR_selected_pace,can_pass'];
+    sim.rows.forEach(q => q.riders.forEach(r => lines.push([q.t, r.id, r.mso.toFixed(1), r.group, r.status, r.x.toFixed(2), r.y.toFixed(2), r.speedKmh.toFixed(2), r.power.toFixed(1), r.localRatio.toFixed(4), r.d.toFixed(4), r.pcr.toFixed(4), r.pcrFront.toFixed(4), r.pcrSched.toFixed(4), r.canPass].join(','))));
     download('peloton-rider-history.csv', lines);
   };
   $('groupCsv').onclick = () => {
