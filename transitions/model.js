@@ -615,8 +615,10 @@
           // bunch: the nearest rider ahead within 2.5 m and less than 0.8 m to the side) and that rider is drifting
           // backward through the group (swinging off after a turn, easing back, or losing the wheel), a rider who can ride the group's speed in the wind within its MSO (capacity > 0) steps to a free
           // side and goes past, rather than slowing with it and being pushed back. Riders without that capacity stay
-          // behind (the passing rule behind the stretched phase). A rider that is merely a little slower for a moment,
-          // as when a line concertinas, does not count: passing then makes the strong riders weave through the line.
+          // behind (the passing rule behind the stretched phase). In a relaxed bunch (the compact phases) a rider going
+          // backward for any reason counts too, including one caught behind another drifting back, so a whole chain is
+          // not pushed back. Near threshold a rider that is merely a little slower for a moment, as when a line
+          // concertinas, does not count: passing then would make the strong riders weave through the line.
           let sw = null, swGap = 2.5;
           for (const b of g.members) {
             if (b === a || Math.abs(b.y - a.y) >= 0.8) continue;
@@ -624,7 +626,7 @@
             if (gap > -0.3 && gap < swGap) { swGap = gap; sw = b; }
           }
           const heldUp = !stuck && a.mode === 'ride' && !a.merging && a !== leader && sw && a.capacity > 0 && !a.losing &&
-            (sw.mode === 'pulloff' || sw.easeT > 0 || sw.losing);
+            (sw.mode === 'pulloff' || sw.easeT > 0 || sw.losing || ((g.relax || 0) > 0.5 && sw.v < vRef - 0.4));
           if (!stuck && a.mode === 'ride' && a !== leader && !a.losing && (heldUp || a.canPass) &&
               (heldUp || (a.passLimit >= 1 && (a.fatigue < 0.05 || (a.reint && a.wbal / a.wcap > 0.35))))) {
             const rank = g.members.indexOf(a) / Math.max(1, g.members.length - 1);
@@ -676,7 +678,20 @@
           if (a.mode === 'ride' && a.group === 0 && a !== leader && !a.merging && !stuck && a.easeT === 0 && g.relax > 0.6) {
             const rankF = g.members.indexOf(a) / Math.max(1, g.members.length - 1);
             const actE = c.lull === false ? 1 : 1 - 0.9 * g.lullK * (1 - this.activity);
-            if (rankF < 0.4 && this.rng() < 0.06 * g.relax * actE * dt) a.easeT = 4 + 4 * this.rng();
+            // ...but not straight back into a rider close behind in the same lane who cannot get round, which would push
+            // that rider (and any chain behind it) backward too.
+            if (rankF < 0.4 && this.rng() < 0.06 * g.relax * actE * dt) {
+              // The rider on its wheel, if any, must be able to go round it (capacity and a free side); otherwise this
+              // rider steps aside first, and with no free lane either it does not ease back.
+              const fol = g.members.find(b => b !== a && b.x < a.x && a.x - b.x < BIKE + 2.5 && Math.abs(b.y - a.y) < 0.6);
+              const folFree = fol && fol.capacity > 0 && [1, -1].some(s2 => Math.abs(fol.y + s2 * 0.9) <= ROAD && !g.members.some(b => b !== fol &&
+                Math.abs(b.x - fol.x) < BIKE + 0.2 && (b.y - fol.y) * s2 > 0.45 && (b.y - fol.y) * s2 < 1.3));
+              const onWheel = !!fol && !folFree;
+              const laneFree = sd => Math.abs(a.y + sd * 0.9) <= ROAD && !g.members.some(b => b !== a &&
+                b.x > a.x - (BIKE + 1.5) && b.x < a.x + BIKE + 0.5 && Math.abs(b.y - (a.y + sd * 0.9)) < 0.7);
+              const sd = !onWheel ? 0 : laneFree(1) ? 1 : laneFree(-1) ? -1 : null;
+              if (sd !== null) { a.easeT = 4 + 4 * this.rng(); a.easeY = sd ? a.y + sd * 0.9 : null; a.easeY0 = a.y; }
+            }
           }
 
           if (a.mode === 'ride') {
@@ -749,7 +764,11 @@
           }
         }
 
-        if (a.mode === 'ride' && a.easeT > 0) vT = Math.min(vT, vRef - 0.5);   // easing back through the bunch
+        if (a.mode === 'ride' && a.easeT > 0) {   // easing back through the bunch (after stepping aside, if it had to)
+          if (a.easeY !== null && a.easeY !== undefined) yT = a.easeY;
+          const clear = a.easeY === null || a.easeY === undefined || Math.abs(a.y - a.easeY0) > 0.6;
+          if (clear) vT = Math.min(vT, vRef - 0.5);
+        }
 
         // Courtesy: a rider merging back in just ahead, into this rider's lane, is given room.
         if (a.mode === 'ride' && !a.merging) {
