@@ -486,7 +486,7 @@
                 const yy = a.y + sd * 1.4 * k * (k === 1 ? 1 : 0.75);
                 if (best === null && freeAt(yy)) best = yy;
               }
-              a.pullY = best === null ? clamp(a.y + a.side * 1.4, -ROAD, ROAD) : best;
+              a.pullY = best === null ? clamp(a.y + a.side * 1.4, -ROAD, ROAD) : best; a.pullY0 = a.y;
             }
             yT = a.pullY;
           }
@@ -503,7 +503,14 @@
           // Based on the chase speed the leader aims for, never its actual speed: referencing each other's actual speed
           // lets a leader held up by a rider swinging off and that rider slow each other down in a spiral.
           const vBase = chasingGroup ? Math.max(vLead, g.leader.chaseVT || 0) : vLead;
-          vT = out ? vBase - (chasingGroup ? 0.6 : 1.2 + 0.8 * (1 - g.relax)) : vBase;
+          // Ease off progressively as the rider moves across, rather than holding the pace until fully clear of the line
+          // and then dropping back (which traced a right angle): the drift-back difference grows with the sideways
+          // distance covered (from 0.2 m, full at 1 m; in a line the free corridor is 1.4 m out), so the rider peels
+          // away on a curving diagonal and slides back close alongside the line. Measured from where the swing began
+          // (pullY0).
+          const drop = chasingGroup ? 0.6 : 1.2 + 0.8 * (1 - g.relax);
+          const across = a.pullY0 === undefined ? 1 : Math.abs(a.y - a.pullY0);
+          vT = vBase - drop * smooth(0.2, 1.0, across);
           Plim = a.mso;
           // Once enough riders have gone past (slotRank), slip back into shelter near the front rather than
           // drifting to the tail: take the first free slot (room for a bike behind a nearby rider). In a tight
