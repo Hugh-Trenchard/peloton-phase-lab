@@ -476,17 +476,13 @@
           const others = g.members.filter(r => r !== a && r.mode !== 'pulloff');
           const tail = g.members[g.members.length - 1];
           if (others.length) {
-            // Swing into the nearest free corridor beside the riders about to be passed (1.4 m steps, clear of
-            // the 1 m counting window), choosing the side that needs the smaller move, rather than out to the bunch edge.
+            // Step just to the side of the line, about 1.3 m (a rider's width plus a little; just outside the 1 m
+            // lateral window used to count positions, so sliding back past the line is not counted as overtakes),
+            // to whichever side has fewer riders close behind, rather than out to a free lane at the edge of a wide bunch.
             if (a.pullY === undefined || a.modeT < dt * 1.5) {
-              const behind = others.filter(r => r.x < a.x + 2 && r.x > a.x - 20);
-              const freeAt = yy => Math.abs(yy) <= ROAD && !behind.some(r => Math.abs(r.y - yy) < 0.9);
-              let best = null;
-              for (let k = 1; k <= 8 && best === null; k++) for (const sd of [a.side, -a.side]) {
-                const yy = a.y + sd * 1.4 * k * (k === 1 ? 1 : 0.75);
-                if (best === null && freeAt(yy)) best = yy;
-              }
-              a.pullY = best === null ? clamp(a.y + a.side * 1.4, -ROAD, ROAD) : best; a.pullY0 = a.y;
+              const near = sd => others.filter(r => r.x < a.x + 1 && r.x > a.x - 8 && (r.y - a.y) * sd > 0.3 && (r.y - a.y) * sd < 1.6).length;
+              const sd = near(a.side) <= near(-a.side) ? a.side : -a.side;
+              a.pullY = clamp(a.y + sd * 1.3, -ROAD, ROAD);
             }
             yT = a.pullY;
           }
@@ -503,14 +499,10 @@
           // Based on the chase speed the leader aims for, never its actual speed: referencing each other's actual speed
           // lets a leader held up by a rider swinging off and that rider slow each other down in a spiral.
           const vBase = chasingGroup ? Math.max(vLead, g.leader.chaseVT || 0) : vLead;
-          // Ease off progressively as the rider moves across, rather than holding the pace until fully clear of the line
-          // and then dropping back (which traced a right angle): the drift-back difference grows with the sideways
-          // distance covered (from 0.2 m, full at 1 m; in a line the free corridor is 1.4 m out), so the rider peels
-          // away on a curving diagonal and slides back close alongside the line. Measured from where the swing began
-          // (pullY0).
+          // Start easing off as soon as the turn ends, reaching the full drift-back difference within about a second,
+          // rather than holding the pace until clear of the line.
           const drop = chasingGroup ? 0.6 : 1.2 + 0.8 * (1 - g.relax);
-          const across = a.pullY0 === undefined ? 1 : Math.abs(a.y - a.pullY0);
-          vT = vBase - drop * smooth(0.2, 1.0, across);
+          vT = vBase - drop * Math.min(1, a.modeT / 1.0);
           Plim = a.mso;
           // Once enough riders have gone past (slotRank), slip back into shelter near the front rather than
           // drifting to the tail: take the first free slot (room for a bike behind a nearby rider). In a tight
@@ -608,7 +600,15 @@
           }
 
           // Voluntary moving up (convective mixing) needs exposed reserve and motivation.
-          if (!stuck && a.mode === 'ride' && a !== leader && a.canPass && a.passLimit >= 1 && !a.losing && (a.fatigue < 0.05 || (a.reint && a.wbal / a.wcap > 0.35))) {
+          // Held up by a slowing wheel: a rider with capacity directly behind a rider who is decelerating (swinging
+          // off, easing back, or simply slower than the group) steps out and goes past when there is room, rather
+          // than slowing with it and being pushed back down the line.
+          const sw = a.wheel >= 0 ? R[a.wheel] : null;
+          const heldUp = !stuck && a.mode === 'ride' && !a.merging && a !== leader && sw && sw.group === a.group &&
+            isFinite(a.dw) && a.dw < 2.5 && Math.abs(sw.y - a.y) < 0.6 && a.canPass && a.capacity > 0 && !a.losing &&
+            (sw.mode === 'pulloff' || sw.easeT > 0 || sw.losing || sw.v < vRef - 0.3);
+          if (!stuck && a.mode === 'ride' && a !== leader && a.canPass && !a.losing &&
+              (heldUp || (a.passLimit >= 1 && (a.fatigue < 0.05 || (a.reint && a.wbal / a.wcap > 0.35))))) {
             const rank = g.members.indexOf(a) / Math.max(1, g.members.length - 1);
             // Riders with spare capacity want to be near the front: the further back, and the more reserve, the more
             // often they try (with the default urge 0.6, a rider with ample reserve at the back tries about every 4 s).
@@ -633,7 +633,7 @@
               : outSide && sideFree(-outSide) ? -outSide
               : !outSide && sideFree(1) ? 1 : !outSide && sideFree(-1) ? -1 : 0;
             // A rider boxed in on both sides waits for room rather than starting a move it cannot make.
-            if (startSide && rank > 0.15 && a.x < leader.x - 3 && (spark || this.rng() < rate * dt)) {
+            if (startSide && (heldUp || (rank > 0.15 && a.x < leader.x - 3 && (spark || this.rng() < rate * dt)))) {
               if (spark) this.sparkDue = false;
               if (a.group === 0) this.activity = Math.min(1, this.activity + (spark ? 0.7 : 0.01));   // a move prompts others
               a.mode = 'advance'; a.modeT = 0; a.merging = false;

@@ -476,12 +476,13 @@
           const others = g.members.filter(r => r !== a && r.mode !== 'pulloff');
           const tail = g.members[g.members.length - 1];
           if (others.length) {
-            // Step just to the side of the line, about 1 m (a rider's width plus a little), to whichever side has
-            // fewer riders close behind, rather than out to a free lane at the edge of a wide bunch.
+            // Step just to the side of the line, about 1.3 m (a rider's width plus a little; just outside the 1 m
+            // lateral window used to count positions, so sliding back past the line is not counted as overtakes),
+            // to whichever side has fewer riders close behind, rather than out to a free lane at the edge of a wide bunch.
             if (a.pullY === undefined || a.modeT < dt * 1.5) {
               const near = sd => others.filter(r => r.x < a.x + 1 && r.x > a.x - 8 && (r.y - a.y) * sd > 0.3 && (r.y - a.y) * sd < 1.6).length;
               const sd = near(a.side) <= near(-a.side) ? a.side : -a.side;
-              a.pullY = clamp(a.y + sd * 1.0, -ROAD, ROAD);
+              a.pullY = clamp(a.y + sd * 1.3, -ROAD, ROAD);
             }
             yT = a.pullY;
           }
