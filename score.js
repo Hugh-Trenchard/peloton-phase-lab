@@ -21,10 +21,11 @@
   const $ = id => document.getElementById(id);
   const STEP = 0.25, MPS = 0.6, LANE = 0.75, SWING = 0.9, BIKE = 1.75;
   const BASE = ['#2a78d6', '#eb6834', '#1baf7a', '#a34fc4', '#d43d51', '#00a2b8', '#8a6d1f', '#e87ba4', '#5b6b2f', '#345da9', '#c06c00', '#6c757d'];
-  const COLORS = BASE.concat(Array.from({ length: 12 }, (_, i) => `hsl(${(i * 137.5 + 20) % 360} 62% 42%)`));
-  const CRUISE = 11;     // m/s: the road streams past at a steady race speed
+  const COLORS = BASE.concat(Array.from({ length: 28 }, (_, i) => `hsl(${(i * 137.5 + 20) % 360} ${55 + (i % 3) * 10}% ${36 + (i % 4) * 6}%)`));
+  const CRUISE = 11, SURGE_VIEW = 6;     // m/s: the road streams past at a steady race speed
   const CX_LO = 1.6931, CX_HI = 2.0986;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let P = null;                          // the prepared piece
   let playing = false, startAt = 0, beatNow = 0, ptr = [], timer = null, uploaded = null;
 
@@ -86,6 +87,7 @@
       if (t) { let drop = 0; for (let i = 0; i < N; i++) drop = Math.max(drop, rel[i][t - 1] - rel[i][t]); c += drop; }
       for (let i = 0; i < N; i++) fwd[i][t] = rel[i][t] + c;
       cam[t] = t ? cam[t - 1] + (c - cam[t - 1]) * Math.min(1, STEP / 1.5) : c;   // camera eases after surges (1.5-beat lag)
+      cam[t] = Math.max(cam[t], c - SURGE_VIEW);                                     // but never lets the front leave the view
     }
     const lanes = N <= 3 ? N : clamp(Math.round(Math.sqrt(N) * 1.1), 3, 5);
     return { piece, V, N, T, total, sound, held, orders, rank, gens, cx, spread, s95, crossings, lane, onsets, rel, fwd, cam, lanes,
@@ -110,9 +112,11 @@
     const laneY = (i, s) => ((P.rank[s][i] % P.lanes) - (P.lanes - 1) / 2) * LANE;
     const y = P.V.map((_, i) => laneY(i, t) + (laneY(i, t2) - laneY(i, t)) * e);
     // swing out for passes within ±0.75 beat of the crossing
+    const sw = new Array(P.N).fill(0);
     for (let s = Math.max(1, t - 4); s <= Math.min(P.T - 1, t + 4); s++) for (const ev of P.gens[s]) {
-      const u = b - s * STEP; if (Math.abs(u) < 0.75) y[ev.passer] += ev.sign * SWING * Math.cos(Math.PI * u / 1.5) ** 2;
+      const u = b - s * STEP; if (Math.abs(u) < 0.75) sw[ev.passer] += ev.sign * SWING * Math.cos(Math.PI * u / 1.5) ** 2;
     }
+    sw.forEach((d, i) => { y[i] += clamp(d, -SWING, SWING); });   // several passes in a row: one swing, not a sum
     const R = P.V.map((v, i) => ({ i, x: x[i] - camX, y: y[i], on: P.sound[i][t] !== null,
       onset: P.onsets[i].some(n => b >= n[0] && b - n[0] < 0.2) }));
     R.camX = camX; R.front = Math.max(...x) - camX;
@@ -135,7 +139,7 @@
   }
   function drawRoad(b) {
     const [g, w, h] = canvas('scRoad');
-    const half = Math.max(2.6, (P.lanes * LANE) / 2 + 1.4), surge = $('scMove').value === 'forward' ? 6 : 0;
+    const half = Math.max(2.6, (P.lanes * LANE) / 2 + 1.4), surge = $('scMove').value === 'forward' ? SURGE_VIEW : 0;
     const len = Math.max(12, P.s95 * MPS + BIKE + 4 + surge);
     const k = Math.min(40, (w - 150) / len, (h - 44) / (2 * half)), cx0 = w - 70 - surge * k, cy = (h - 22) / 2;
     const X = x => cx0 + x * k, Y = y => cy - y * k;
@@ -162,7 +166,7 @@
       const nm = P.N > 8 ? String(r.i + 1) : P.V[r.i].name; g.fillText(nm, x - BIKE * k - 4 - g.measureText(nm).width, y + 4);
     });
     const t = stepAt(b);
-    for (let s = Math.max(1, t - 3); s <= t; s++) for (const ev of P.gens[s]) {
+    if (P.N <= 12) for (let s = Math.max(1, t - 3); s <= t; s++) for (const ev of P.gens[s]) {
       const r = R.find(q => q.i === ev.passer); if (!r) continue;
       g.fillStyle = COLORS[ev.passer % COLORS.length]; g.font = '700 13px system-ui';
       g.fillText(`σ${ev.k}${ev.sign < 0 ? '⁻¹' : ''}`, X(r.x) + 4, Y(r.y) - 0.6 * k - 4);
@@ -270,6 +274,9 @@
     $('scNote').textContent = piece.note; $('scSummary').textContent = summary(P);
     $('scTempoOut').textContent = Math.round(currentBpm()) + ' bpm';
     $('scRoad').style.height = (240 + 24 * Math.max(0, P.lanes - 3)) + 'px';
+    const key = $('scKey');
+    key.hidden = P.N <= 8;
+    key.innerHTML = P.N <= 8 ? '' : P.V.map((v, i) => `<span><i style="background:${COLORS[i % COLORS.length]}"></i>${i + 1} ${esc(v.name)}</span>`).join('');
   }
   // Minimal standard MIDI file reader: one voice per (track, channel), drums skipped, top note of chords kept.
   function parseMidi(buf) {
@@ -309,11 +316,11 @@
     }
     let vs = [...voices.values()].filter(v => v.notes.length);
     vs.forEach(v => { v.notes.sort((a, b) => a[0] - b[0] || b[2] - a[2]); v.notes = v.notes.filter((n, i, arr) => !i || Math.abs(n[0] - arr[i - 1][0]) > 1e-6); });
-    vs = vs.sort((a, b) => b.notes.length - a.notes.length).slice(0, 24);
+    vs = vs.sort((a, b) => b.notes.length - a.notes.length).slice(0, 40);
     if (!vs.length) throw new Error('No notes found');
     const t0 = Math.min(...vs.map(v => v.notes[0][0])); vs.forEach(v => v.notes.forEach(n => { n[0] -= t0; }));
     return { title: 'Your MIDI file', style: 'Uploaded', bpm: Math.round(bpm), meter: 4, voices: vs,
-      note: `${vs.length} voices read from the file (one per track and channel; chords reduced to their top note; drums ignored${voices.size > 24 ? '; the 24 busiest voices kept' : ''}).` };
+      note: `${vs.length} voices read from the file (one per track and channel; chords reduced to their top note; drums ignored${voices.size > 40 ? '; the 40 busiest voices kept' : ''}).` };
   }
 
   function init() {
