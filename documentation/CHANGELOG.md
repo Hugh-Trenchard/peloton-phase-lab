@@ -410,3 +410,9 @@ Source paper: https://sportrxiv.org/index.php/server/preprint/view/1164/version/
 - Capacity ladder removed to simplify the page. The braid and phase plane sit side by side, with Stretch and splits full width beneath. The longer headline now wraps on phones instead of running off the screen.
 - ΔPCR explained: a plain-language paragraph in the model notes (what it is, why the paper needs it for Da/Dd and Sf, the 5 s smoothing and ε), and the ΔPCR card says what the number means (positive: effort rising; negative: easing). A "Random seed" paragraph explains that the seed is not a starting position.
 - "Selected pace" is now "Default pace" in the PCR card, the PCR basis control and the notes.
+
+## December 2026: sound and score mode
+
+- **Hear the braid** (`sound.js`): the live peloton as music, in Web Audio with no libraries. Overtakes are braid generators (σk passing on the left, σk⁻¹ on the right, counted once the passer is 0.3 m ahead) and sound as plucked notes; pitch falls with distance behind the front rider, so the formation is a chord; Cx\* sets brightness, PCR sets pulse, and each phase has its own mode. Classical guitar (Karplus–Strong plucked string) by default, or bells and pad. Includes a scrolling score and the running braid word.
+- **Play a score as a peloton** (`score.js`, `scores/samples.js`): each voice of a score is a rider, positioned by pitch (0.6 m per semitone below the highest voice); voice crossings are overtakes. Road view, piano roll with braid strip, whole-piece overview, a Cx\*-analogue per beat and playback. Samples: Bach, Mozart, Monteverdi and Joplin from the music21 corpus, and two originals (a blues and a shape-note-style hymn). MIDI files can be loaded in the browser.
+- `app.js`: four hooks only (read-only access for the sound layer, and calls after each step, sample and reset). The simulation is unchanged.

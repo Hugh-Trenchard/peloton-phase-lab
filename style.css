@@ -105,3 +105,23 @@ aside .check{display:block;margin-top:6px;line-height:1.4}
 .plots article.wide{grid-column:1/-1}
 .plots article.wide canvas{height:200px}
 @media(max-width:600px){.hbrand{flex:1 1 auto;min-width:0}header h1{white-space:normal;font-size:22px}}
+
+/* Hear the braid */
+.sound{padding:30px 0 6px;border-bottom:1px solid var(--line)}.soundgrid{display:grid;grid-template-columns:260px 1fr;gap:26px;align-items:start}
+.soundctl{display:flex;flex-direction:column;gap:6px}.soundctl .check{display:block}.soundctl select{width:100%;margin-top:6px}
+.sndnow{font-size:13px;color:#536d71;margin:8px 0 0}.soundview{min-width:0}
+#sndScore{height:250px;background:white;border:1px solid var(--line);border-radius:6px}
+.sndword{font-size:13px;color:#536d71;margin:8px 0}.sndword code{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--ink);word-break:break-word}
+@media(max-width:950px){.soundgrid{grid-template-columns:1fr}}
+
+/* Score mode */
+.scoremode{padding:30px 0 6px;border-bottom:1px solid var(--line)}
+.scbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;font-size:14px}.scbar input[type=range]{display:inline-block;width:140px;margin:0 6px;vertical-align:middle}
+.scbar .file input{font-size:13px;margin-left:6px}.scerr{color:#c1121f;font-size:13px;margin:4px 0}
+.schead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:end;margin:10px 0}
+.schead p{font-size:14px;color:#536d71;margin:4px 0 0}.sctag{font-size:12px;color:var(--teal);margin-left:6px}
+.scmetrics{display:flex;gap:22px}.scmetrics span{display:block;font-size:12px;color:#536d71}.scmetrics b{font:22px/1.3 Georgia,serif;color:var(--teal)}
+#scRoad{height:240px;background:#eef3f1;border-radius:8px}#scRoll{height:300px;background:white;border:1px solid var(--line);border-radius:6px}
+#scOverview{height:90px;background:white;border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.sccap{font-size:13px;color:#536d71;margin:6px 0 14px}.scsum{font-size:13px;color:var(--ink);margin:4px 0 10px}
+@media(max-width:700px){.schead{grid-template-columns:1fr}.scmetrics{gap:14px}}

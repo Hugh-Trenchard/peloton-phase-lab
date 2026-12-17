@@ -28,6 +28,8 @@
   let currentSeed = 1 + Math.floor(Math.random() * 99998);
   let sim, paused = false, acc = 0, last = 0, nextSample = 1, scenario = null, follow = 0;
   const hits = {};   // hover targets per canvas
+  // Read-only access for sound.js.
+  window.PelotonLab = { sim: () => sim, paused: () => paused };
 
   // ---------- Controls ---------------------------------------------------------
   function riderSettings() {
@@ -76,6 +78,7 @@
     $('play').textContent = 'Pause';
     if (!keepScenario) { scenario = null; clearOn(); endExperiment(); $('scenario').textContent = climbBefore ? 'New race on the 2% climb · click Climb 2% hill again to return to the flat.' : 'Free exploration · adjust any control.'; }
     labels(); update(); renderLegend(); draw();
+    if (window.PelotonSound) window.PelotonSound.reset(sim);
   }
 
   // ---------- Experiments ---------------------------------------------------------
@@ -798,6 +801,7 @@
         }
         for (const r of sim.riders) { r.px = r.x; r.py = r.y; }
         sim.step(DT, cond());
+        if (window.PelotonSound) window.PelotonSound.step(sim, DT);
         for (const r of sim.riders) {
           r.effShown = r.effShown === undefined ? r.P / r.mso : r.effShown + (r.P / r.mso - r.effShown) * (DT / 1.5);
           r.vShown = r.vShown === undefined ? r.v : r.vShown + (r.v - r.vShown) * (DT / 1.5);
@@ -805,7 +809,7 @@
         { const vf = sim.frontSpeed(); frontShown = frontShown === null ? vf : frontShown + (vf - frontShown) * (DT / 1.5); }
         recordTrails();
         acc -= DT;
-        if (sim.t + 1e-8 >= nextSample) { sim.sample(); nextSample++; update(); }
+        if (sim.t + 1e-8 >= nextSample) { sim.sample(); nextSample++; update(); if (window.PelotonSound) window.PelotonSound.sample(sim, latestPhase()); }
       }
     }
     alpha = paused ? 1 : Math.min(1, acc / DT);

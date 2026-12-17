@@ -24,6 +24,9 @@ No installation, server, build step or internet connection is needed. Keep `inde
 | `model.js` | The simulation and all calculations (commented) |
 | `app.js` | Animation, charts, controls, tables and CSV exports |
 | `style.css` | Page styling |
+| `score.js` | Score mode: a musical score (bundled samples or a MIDI file) read and played as a peloton. Added December 2026 |
+| `scores/samples.js` | Sample scores for score mode |
+| `sound.js` | Sound layer: the live braid as music (Web Audio). Added December 2026 |
 | `tests/model.test.js` | 20 numerical and behavioural checks. Run with Node.js: `node tests/model.test.js` |
 | `documentation/Peloton_Phase_Lab_ODD.pdf` | Full model description in the ODD protocol (also as `.md`) |
 | `documentation/CHANGELOG.md` | Development history |

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Peloton Phase Lab</title>
+<title>Peloton Phase Lab with sound</title>
+<meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -135,6 +136,65 @@
 
 
 
+
+<section class="sound" aria-label="Hear the braid: the live peloton as music">
+  <div class="plothead"><h2>Hear the braid</h2><span>The live peloton translated into music, after the braid-complexity mapping</span></div>
+  <div class="soundgrid">
+    <div class="soundctl">
+      <button id="sndToggle">Turn sound on</button>
+      <label class="slider">Volume <input id="sndVol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+      <label class="slider">Instrument <select id="sndInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells and pad</option></select></label>
+      <label class="check"><input type="checkbox" id="sndCross" checked> Crossings (plucked notes)</label>
+      <label class="check"><input type="checkbox" id="sndPad" checked> Formation chord and PCR pulse</label>
+      <label class="check"><input type="checkbox" id="sndGong" checked> Chord or gong on phase change</label>
+      <label class="slider">Feature a rider <select id="sndSolo"><option value="-1">Everyone equally</option></select></label>
+      <p class="sndnow">Mode: <b id="sndMode">Ionian (major)</b><br><span id="sndReadout"></span></p>
+    </div>
+    <div class="soundview">
+      <canvas id="sndScore" aria-label="Scrolling score of the last 30 simulated seconds: formation chord as bars, overtakes as notes labelled with their braid generator"></canvas>
+      <p class="sndword">Last 30 simulated seconds. Bars: the formation chord. Notes: overtakes, ● passing on the left (σ), ■ on the right (σ⁻¹), coloured by rider.</p>
+      <p class="sndword"><span>Braid word, latest last:</span> <code id="sndWord"></code></p>
+    </div>
+  </div>
+  <details><summary>How the peloton becomes music</summary>
+    <p><b>Instrument.</b> The classical guitar is synthesised in the browser as a plucked string (the Karplus–Strong method) with a nylon-string tone and the resonances of a guitar body, over the range E2–B5; notes outside it move by octaves into range. The passer's note is a firm pluck and the passed rider answers softly. The formation chord is arpeggiated across up to six strings: every 3 s below PCR 0.488, every 2 s between the Scratch quantiles, every second and faster above 0.738, with a tritone bass note above PCR 0.9. A phase change is strummed as the new mode's tonic chord. Choose Bells and pad for the original sound.</p>
+    <p><b>Crossings are notes.</b> Riders are kept in longitudinal order, front first. An overtake is an exchange of neighbouring places, a braid generator: σ<sub>k</sub> when the passer goes by on the passed rider's left (the upper side of the road view), σ<sub>k</sub><sup>−1</sup> on its right, where k is the slot counted from the front. A pass counts once the passer is 0.3 m ahead, so riders level with each other do not flicker. Each crossing rings a bell at the passer's pitch, with a softer echo from the rider passed; σ<sub>k</sub> sounds from the left, σ<sub>k</sub><sup>−1</sup> from the right. In the score, circles are left-hand passes and squares right-hand passes, coloured by rider. At playback above 1×, bells are capped at 16 per real second; the braid word records every crossing.</p>
+    <p><b>Shape is harmony.</b> A rider's pitch falls with its distance behind the front rider (compressed logarithmically, in degrees of the current mode), so the formation is a chord: a compact bunch is a close cluster, a line spreads across octaves, and a dropped group sits in a register of its own. The chord is refreshed every simulated second.</p>
+    <p><b>Cx* is brightness and PCR is pulse.</b> The more the order is mixing, the brighter and louder the chord. Below PCR 0.488 the chord breathes slowly; between the Scratch quantiles it pulses; above 0.738 it throbs faster and a low tritone drone grows as PCR nears and passes 1.</p>
+    <p><b>Phase is mode.</b> Collective acceleration Lydian, compact-static Ionian, compact-convective low output Mixolydian, high output Dorian, collective deceleration Aeolian, stretched Phrygian, stretched-fatigued Locrian, decoupled whole tone. Each change of phase strikes a low gong and appears in the braid word as ‖ and the phase label. A rotating paceline is a periodic braid and you hear it as a repeating figure; convective mixing never quite repeats.</p>
+  </details>
+</section>
+
+
+<section class="scoremode" aria-label="Score mode: a musical score read as a peloton">
+  <div class="plothead"><h2>Play a score as a peloton</h2><span>Each voice is a rider: the higher the voice, the further ahead. Voice crossings are overtakes.</span></div>
+  <div class="scbar">
+    <label>Piece <select id="scPiece"></select></label>
+    <button id="scPlay">Play</button><button id="scRestart" class="secondary">From the start</button>
+    <label>Tempo <input id="scTempo" type="range" min="40" max="160" step="5" value="100"> <output id="scTempoOut"></output></label>
+    <label>Sound <select id="scInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells</option></select></label>
+    <label class="check"><input type="checkbox" id="scLoop"> Loop</label>
+    <label class="file">Load a MIDI file <input id="scFile" type="file" accept=".mid,.midi,audio/midi"></label>
+  </div>
+  <p id="scErr" class="scerr"></p>
+  <div class="schead"><div><b id="scTitle"></b> <span id="scStyle" class="sctag"></span><p id="scNote"></p></div>
+    <div class="scmetrics"><div><span>State (analogue)</span><b id="scState">—</b></div><div><span>Group length</span><b id="scLen">—</b></div><div><span>Cx*, last 4 beats</span><b id="scCx">—</b></div></div></div>
+  <canvas id="scRoad" aria-label="Overhead road view: one rider per voice, positioned by pitch, front at right"></canvas>
+  <p class="sccap"><span id="scClock"></span> · Riders sound when their voice sounds; a faded rider is resting and holds its place. A pulse marks a new note. Passes swing out to the left (σ) or the right (σ⁻¹).</p>
+  <canvas id="scRoll" aria-label="Scrolling piano roll of the score with playhead, crossings circled, and the braid underneath"></canvas>
+  <p class="sccap">The score as it plays (red line: now). Circles mark voice crossings with their generator; underneath, the same moments as a braid.</p>
+  <canvas id="scOverview" aria-label="Whole-piece braid overview; click to jump"></canvas>
+  <p class="sccap">Whole piece as a braid. Click to jump. Marks underneath: beats with Cx* above the Scratch quantiles (amber above 1.693, red above 2.099).</p>
+  <p class="sndword"><span>Braid word so far:</span> <code id="scWord"></code></p>
+  <p id="scSummary" class="scsum"></p>
+  <details><summary>How a score becomes a peloton</summary>
+    <p><b>Riders and places.</b> Each voice is a rider, and its pitch sets how far ahead it rides: 0.6 m of road per semitone below the highest voice. A chord in close position is a compact bunch; wide spacing, such as a walking bass two octaves under a melody, is a stretched line. Riders in unison ride side by side. During a rest a rider holds its place but falls silent (drawn faded). The score is read on a sixteenth-note grid.</p>
+    <p><b>Overtakes.</b> When one voice crosses another, the riders exchange neighbouring places: braid generator σ<sub>k</sub>, with k the place counted from the front. Pitch has no left or right, so the sign is a convention: σ<sub>k</sub> when the rider from behind climbs past (an active overtake, drawn on the left), σ<sub>k</sub><sup>−1</sup> when the rider ahead drops back past it (drawn on the right).</p>
+    <p><b>Measures.</b> The Cx*-analogue follows the paper with a beat in place of a second: X is the number of voices whose place changed during the beat, X* = X × 12/N, Cx* = 1 + ln(1 + X*). With only four or five voices Cx* moves in steps, so read it over several beats. The state label is an analogue, not the paper's phase rule, because a score has no PCR: compact when the voices span under 20 semitones, stretched above 28, and convective (or mixing) when the 4-beat mean Cx* passes the Scratch lower quantile, 1.693.</p>
+    <p><b>Samples.</b> The Bach, Mozart, Monteverdi and Joplin pieces are public-domain works from the music21 corpus (Mozart, Monteverdi and Joplin are excerpts). The blues and the hymn are originals written for this lab. A MIDI file you load stays in your browser: one voice per track and channel, chords reduced to their top note, drums ignored.</p>
+  </details>
+</section>
+
 <section class="plots">
   <article>
     <div class="plothead"><h2>Watch the braid</h2><span>Last 60 simulated seconds</span></div>
@@ -211,8 +271,11 @@
   <p class="citation">Based on <em>Braid Complexity and Peloton Phase Dynamics</em>, Hugh Trenchard, Daniela Rodrigues Recchia &amp; Matjaž Perc (2026). Preprint revised following initial peer review; not yet accepted. <a href="https://sportrxiv.org/index.php/server/preprint/view/1164/version/1439" target="_blank" rel="noopener">Read the preprint</a>.</p>
 </section>
 </main>
-<footer>PELOTON PHASE LAB <span>Explore the motion. Question the model.</span></footer>
+<footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
 <script src="model.js"></script>
 <script src="app.js"></script>
+<script src="sound.js"></script>
+<script src="scores/samples.js"></script>
+<script src="score.js"></script>
 </body>
 </html>
