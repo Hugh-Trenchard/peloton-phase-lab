@@ -172,6 +172,7 @@
     <label>Piece <select id="scPiece"></select></label>
     <button id="scPlay">Play</button><button id="scRestart" class="secondary">From the start</button>
     <label>Tempo <input id="scTempo" type="range" min="40" max="160" step="5" value="100"> <output id="scTempoOut"></output></label>
+    <label>Movement <select id="scMove"><option value="forward" selected>Forward only (others move up)</option><option value="relative">Relative to the front</option></select></label>
     <label>Sound <select id="scInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells</option></select></label>
     <label class="check"><input type="checkbox" id="scLoop"> Loop</label>
     <label class="file">Load a MIDI file <input id="scFile" type="file" accept=".mid,.midi,audio/midi"></label>
@@ -189,9 +190,10 @@
   <p id="scSummary" class="scsum"></p>
   <details><summary>How a score becomes a peloton</summary>
     <p><b>Riders and places.</b> Each voice is a rider, and its pitch sets how far ahead it rides: 0.6 m of road per semitone below the highest voice. A chord in close position is a compact bunch; wide spacing, such as a walking bass two octaves under a melody, is a stretched line. Riders in unison ride side by side. During a rest a rider holds its place but falls silent (drawn faded). The score is read on a sixteenth-note grid.</p>
+    <p><b>Movement.</b> By default no rider ever loses ground. When a voice falls, its rider holds its speed and the others move up past it; when a voice rises, its rider moves up. The gaps between riders are still set by the score, so the picture matches the music; only the frame changes. The road markings show the bunch's progress over the ground, and the view eases forward after a surge. Riders ride in staggered lanes by their place in the group (with 8 riders or more, numbered by voice). "Relative to the front" shows the gaps alone, with the front rider fixed.</p>
     <p><b>Overtakes.</b> When one voice crosses another, the riders exchange neighbouring places: braid generator σ<sub>k</sub>, with k the place counted from the front. Pitch has no left or right, so the sign is a convention: σ<sub>k</sub> when the rider from behind climbs past (an active overtake, drawn on the left), σ<sub>k</sub><sup>−1</sup> when the rider ahead drops back past it (drawn on the right).</p>
     <p><b>Measures.</b> The Cx*-analogue follows the paper with a beat in place of a second: X is the number of voices whose place changed during the beat, X* = X × 12/N, Cx* = 1 + ln(1 + X*). With only four or five voices Cx* moves in steps, so read it over several beats. The state label is an analogue, not the paper's phase rule, because a score has no PCR: compact when the voices span under 20 semitones, stretched above 28, and convective (or mixing) when the 4-beat mean Cx* passes the Scratch lower quantile, 1.693.</p>
-    <p><b>Samples.</b> The Bach, Mozart, Monteverdi and Joplin pieces are public-domain works from the music21 corpus (Mozart, Monteverdi and Joplin are excerpts). The blues and the hymn are originals written for this lab. A MIDI file you load stays in your browser: one voice per track and channel, chords reduced to their top note, drums ignored.</p>
+    <p><b>Samples.</b> The Bach, Mozart, Monteverdi and Joplin pieces are public-domain works from the music21 corpus (Mozart, Monteverdi and Joplin are excerpts). The blues, the hymn and the round are originals written for this lab. The Palestrina Kyrie has eight voices in two choirs; the 12-voice "Paceline Round" (an original) shows a periodic braid, like a rotating paceline. A MIDI file you load stays in your browser: one voice per track and channel (up to 24 riders), chords reduced to their top note, drums ignored. Orchestral or band MIDI files give the most riders.</p>
   </details>
 </section>
 

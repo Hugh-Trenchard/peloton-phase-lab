@@ -1,13 +1,18 @@
 /* Peloton Phase Lab — score mode. Reads a musical score as a peloton and plays it.
  * Copyright (C) 2026 Hugh Trenchard. Licensed under the GNU GPL, version 3 or later; see LICENSE.
  *
- * Each voice is a rider. The higher a voice, the further ahead its rider: position behind the front rider is
+ * Each voice is a rider. The higher a voice, the further ahead its rider: the gap to the front rider is
  * MPS metres per semitone below the highest voice, so the chord's spacing is the peloton's shape (close
  * position = compact bunch, wide spacing = a stretched line). During a rest a rider keeps its place but does
  * not sound. A voice crossing is an overtake: an exchange of neighbouring places, braid generator σk with k the
  * slot counted from the front. Pitch has no left or right, so the sign is a convention: σk when the rider from
  * behind climbs past (an active overtake, drawn passing on the left), σk⁻¹ when the rider ahead falls back past
  * it (a drop-back, drawn on the right). Riders level in pitch (unison) ride side by side and do not cross.
+ * Movement ('forward only', the default): the gaps come from the score, but no rider ever loses ground. When a voice
+ * falls, its rider holds its speed and every other rider moves up by as much as the largest fall; when voices
+ * rise, those riders move up. Formally A_i(t) = rel_i(t) + c(t), c(t) = c(t−1) + max(0, max_i [rel_i(t−1) − rel_i(t)]),
+ * so A_i never decreases. 'Relative to the front' shows the gaps alone, front rider fixed.
+ * Riders ride in staggered lanes by their place in the group (place modulo the number of lanes), as in a bunch.
  * Cx*-analogue per beat, as in the paper with a beat in place of a second: X = voices whose place changed during
  * the beat, X* = X·12/N, Cx* = 1 + ln(1 + X*). There is no PCR in a score.
  */
@@ -15,7 +20,9 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const STEP = 0.25, MPS = 0.6, LANE = 0.75, SWING = 0.9, BIKE = 1.75;
-  const COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#a34fc4', '#d43d51', '#00a2b8', '#8a6d1f', '#e87ba4', '#5b6b2f', '#345da9', '#c06c00', '#6c757d'];
+  const BASE = ['#2a78d6', '#eb6834', '#1baf7a', '#a34fc4', '#d43d51', '#00a2b8', '#8a6d1f', '#e87ba4', '#5b6b2f', '#345da9', '#c06c00', '#6c757d'];
+  const COLORS = BASE.concat(Array.from({ length: 12 }, (_, i) => `hsl(${(i * 137.5 + 20) % 360} 62% 42%)`));
+  const CRUISE = 11;     // m/s: the road streams past at a steady race speed
   const CX_LO = 1.6931, CX_HI = 2.0986;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let P = null;                          // the prepared piece
@@ -70,7 +77,18 @@
     const laneOrder = [...Array(N).keys()].sort((a, b) => avg[b] - avg[a]);
     const lane = new Array(N); laneOrder.forEach((v, j) => { lane[v] = (j - (N - 1) / 2) * LANE; });
     const onsets = V.map(v => v.notes.slice().sort((a, b) => a[0] - b[0]));
-    return { piece, V, N, T, total, sound, held, orders, rank, gens, cx, spread, s95, crossings, lane, onsets,
+    // longitudinal positions: relative gaps, and the forward-only road positions
+    const rel = V.map(() => new Float64Array(T)), fwd = V.map(() => new Float64Array(T)), cam = new Float64Array(T);
+    let c = 0;
+    for (let t = 0; t < T; t++) {
+      const front = Math.max(...held.map(h => h[t]));
+      held.forEach((h, i) => { rel[i][t] = -(front - h[t]) * MPS; });
+      if (t) { let drop = 0; for (let i = 0; i < N; i++) drop = Math.max(drop, rel[i][t - 1] - rel[i][t]); c += drop; }
+      for (let i = 0; i < N; i++) fwd[i][t] = rel[i][t] + c;
+      cam[t] = t ? cam[t - 1] + (c - cam[t - 1]) * Math.min(1, STEP / 1.5) : c;   // camera eases after surges (1.5-beat lag)
+    }
+    const lanes = N <= 3 ? N : clamp(Math.round(Math.sqrt(N) * 1.1), 3, 5);
+    return { piece, V, N, T, total, sound, held, orders, rank, gens, cx, spread, s95, crossings, lane, onsets, rel, fwd, cam, lanes,
       lo: Math.min(...pitches), hi: Math.max(...pitches),
       word: gens.flatMap(g => g.map(e => ({ t: e.t * STEP, txt: `σ${e.k}${e.sign < 0 ? '⁻¹' : ''}` }))) };
   }
@@ -86,15 +104,19 @@
   const stepAt = b => clamp(Math.floor(b / STEP), 0, P.T - 1);
   function riderState(b) {
     const t = stepAt(b), t2 = Math.min(P.T - 1, t + 1), f = clamp(b / STEP - t, 0, 1), e = f * f * (3 - 2 * f);
-    const pitch = P.held.map(h => h[t] + (h[t2] - h[t]) * e);
-    const front = Math.max(...pitch);
-    const y = P.lane.slice();
+    const forward = $('scMove').value === 'forward', src = forward ? P.fwd : P.rel;
+    const x = src.map(a => a[t] + (a[t2] - a[t]) * e);
+    const camX = forward ? P.cam[t] + (P.cam[t2] - P.cam[t]) * e : 0;
+    const laneY = (i, s) => ((P.rank[s][i] % P.lanes) - (P.lanes - 1) / 2) * LANE;
+    const y = P.V.map((_, i) => laneY(i, t) + (laneY(i, t2) - laneY(i, t)) * e);
     // swing out for passes within ±0.75 beat of the crossing
     for (let s = Math.max(1, t - 4); s <= Math.min(P.T - 1, t + 4); s++) for (const ev of P.gens[s]) {
       const u = b - s * STEP; if (Math.abs(u) < 0.75) y[ev.passer] += ev.sign * SWING * Math.cos(Math.PI * u / 1.5) ** 2;
     }
-    return P.V.map((v, i) => ({ i, x: -(front - pitch[i]) * MPS, y: y[i], on: P.sound[i][t] !== null,
+    const R = P.V.map((v, i) => ({ i, x: x[i] - camX, y: y[i], on: P.sound[i][t] !== null,
       onset: P.onsets[i].some(n => b >= n[0] && b - n[0] < 0.2) }));
+    R.camX = camX; R.front = Math.max(...x) - camX;
+    return R;
   }
   function stateLabel(b) {
     const beat = Math.floor(b), w = P.cx.slice(Math.max(0, beat - 3), beat + 1);
@@ -113,20 +135,21 @@
   }
   function drawRoad(b) {
     const [g, w, h] = canvas('scRoad');
-    const half = Math.max(2.6, (P.N * LANE) / 2 + 1.4), len = Math.max(12, P.s95 * MPS + BIKE + 4);
-    const k = Math.min(40, (w - 150) / len, (h - 44) / (2 * half)), cx0 = w - 70, cy = (h - 22) / 2;
+    const half = Math.max(2.6, (P.lanes * LANE) / 2 + 1.4), surge = $('scMove').value === 'forward' ? 6 : 0;
+    const len = Math.max(12, P.s95 * MPS + BIKE + 4 + surge);
+    const k = Math.min(40, (w - 150) / len, (h - 44) / (2 * half)), cx0 = w - 70 - surge * k, cy = (h - 22) / 2;
     const X = x => cx0 + x * k, Y = y => cy - y * k;
     g.fillStyle = '#dfe7e5'; g.fillRect(0, Y(half), w, (2 * half) * k);
     g.strokeStyle = '#ffffff'; g.lineWidth = 2;
     for (const yy of [half - 0.15, -half + 0.15]) { g.beginPath(); g.moveTo(0, Y(yy)); g.lineTo(w, Y(yy)); g.stroke(); }
     // centre dashes streaming past: the bunch rides forward at a steady speed
-    const off = ((b * 60 / currentBpm()) * 11 * k) % (4 * k);
+    const R = riderState(b);
+    const ground = b * 60 / currentBpm() * CRUISE + R.camX, off = ((ground % 4) + 4) % 4 * k;
     g.strokeStyle = '#c2cfcc'; g.lineWidth = 2;
     for (let x = w + off; x > -4 * k; x -= 4 * k) { g.beginPath(); g.moveTo(x, cy); g.lineTo(x - 2 * k, cy); g.stroke(); }
     // metre marks behind the front rider
     g.fillStyle = '#7b908c'; g.font = '11px system-ui';
-    for (let m = 0; m <= len; m += 5) { const x = X(-m); g.fillRect(x, Y(-half) - 6, 1, 6); g.fillText(m ? `${m} m` : 'front', x - 10, Y(-half) + 14); }
-    const R = riderState(b);
+    for (let m = 0; m <= len - surge; m += 5) { const x = X(R.front - m); g.fillRect(x, Y(-half) - 6, 1, 6); g.fillText(m ? `${m} m` : 'front', x - 10, Y(-half) + 14); }
     R.sort((a, c) => a.x - c.x).forEach(r => {
       const col = COLORS[r.i % COLORS.length], x = X(r.x), y = Y(r.y);
       g.globalAlpha = r.on ? 1 : 0.38;
@@ -136,7 +159,7 @@
       g.fillStyle = col; g.beginPath(); g.ellipse(x - BIKE * k * 0.45, y, 0.48 * k, 0.26 * k, 0, 0, 7); g.fill(); // rider
       g.beginPath(); g.arc(x - BIKE * k * 0.2, y, 0.15 * k, 0, 7); g.fillStyle = '#12343d'; g.fill();           // head
       g.globalAlpha = 1; g.fillStyle = '#12343d'; g.font = '600 11px system-ui';
-      g.fillText(P.V[r.i].name, x - BIKE * k - 4 - g.measureText(P.V[r.i].name).width, y + 4);
+      const nm = P.N > 8 ? String(r.i + 1) : P.V[r.i].name; g.fillText(nm, x - BIKE * k - 4 - g.measureText(nm).width, y + 4);
     });
     const t = stepAt(b);
     for (let s = Math.max(1, t - 3); s <= t; s++) for (const ev of P.gens[s]) {
@@ -246,6 +269,7 @@
     $('scTitle').textContent = piece.title; $('scStyle').textContent = piece.style;
     $('scNote').textContent = piece.note; $('scSummary').textContent = summary(P);
     $('scTempoOut').textContent = Math.round(currentBpm()) + ' bpm';
+    $('scRoad').style.height = (240 + 24 * Math.max(0, P.lanes - 3)) + 'px';
   }
   // Minimal standard MIDI file reader: one voice per (track, channel), drums skipped, top note of chords kept.
   function parseMidi(buf) {
@@ -285,11 +309,11 @@
     }
     let vs = [...voices.values()].filter(v => v.notes.length);
     vs.forEach(v => { v.notes.sort((a, b) => a[0] - b[0] || b[2] - a[2]); v.notes = v.notes.filter((n, i, arr) => !i || Math.abs(n[0] - arr[i - 1][0]) > 1e-6); });
-    vs = vs.sort((a, b) => b.notes.length - a.notes.length).slice(0, 12);
+    vs = vs.sort((a, b) => b.notes.length - a.notes.length).slice(0, 24);
     if (!vs.length) throw new Error('No notes found');
     const t0 = Math.min(...vs.map(v => v.notes[0][0])); vs.forEach(v => v.notes.forEach(n => { n[0] -= t0; }));
     return { title: 'Your MIDI file', style: 'Uploaded', bpm: Math.round(bpm), meter: 4, voices: vs,
-      note: `${vs.length} voices read from the file (one per track and channel; chords reduced to their top note; drums ignored${voices.size > 12 ? '; the 12 busiest voices kept' : ''}).` };
+      note: `${vs.length} voices read from the file (one per track and channel; chords reduced to their top note; drums ignored${voices.size > 24 ? '; the 24 busiest voices kept' : ''}).` };
   }
 
   function init() {
@@ -312,5 +336,6 @@
     const first = Object.keys(S)[0]; if (first) load(S[first]);
     requestAnimationFrame(frame);
   }
+  window.ScoreMode = { piece: () => P };   // read-only, for checks
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
