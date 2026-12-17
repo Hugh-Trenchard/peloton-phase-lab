@@ -89,7 +89,7 @@
       cam[t] = t ? cam[t - 1] + (c - cam[t - 1]) * Math.min(1, STEP / 1.5) : c;   // camera eases after surges (1.5-beat lag)
       cam[t] = Math.max(cam[t], c - SURGE_VIEW);                                     // but never lets the front leave the view
     }
-    const lanes = N <= 3 ? N : clamp(Math.round(Math.sqrt(N) * 1.1), 3, 5);
+    const lanes = N <= 3 ? N : clamp(Math.round(Math.sqrt(N) * 1.1), 3, 7);
     return { piece, V, N, T, total, sound, held, orders, rank, gens, cx, spread, s95, crossings, lane, onsets, rel, fwd, cam, lanes,
       lo: Math.min(...pitches), hi: Math.max(...pitches),
       word: gens.flatMap(g => g.map(e => ({ t: e.t * STEP, txt: `σ${e.k}${e.sign < 0 ? '⁻¹' : ''}` }))) };
@@ -324,10 +324,28 @@
   }
 
   function init() {
-    const S = window.SCORE_SAMPLES || {}, sel = $('scPiece');
-    sel.innerHTML = Object.entries(S).map(([k, v]) => `<option value="${k}">${v.style} — ${v.title.split(',')[0].replace(/“|”/g, '')}</option>`).join('') +
+    const S = window.SCORE_SAMPLES || {}, O = window.SCORE_ORCH_INDEX || [], sel = $('scPiece'), cache = {};
+    let pending = null;
+    // orchestral pieces live in their own files and load on demand (a script tag also works from a local file)
+    window.SCORE_LOADED = (key, piece) => { cache[key] = piece; if (pending === key) { pending = null; load(piece); } };
+    const orchOpt = o => `<option value="orch:${esc(o.key)}">${esc(o.title)} — ${o.riders} riders</option>`;
+    sel.innerHTML = '<optgroup label="Samples: chorale, chamber, choral, ragtime, jazz, folk, symphonic">' +
+      Object.entries(S).map(([k, v]) => `<option value="${k}">${esc(v.style)} — ${esc(v.title.split(',')[0].replace(/“|”/g, ''))}</option>`).join('') + '</optgroup>' +
+      (O.length ? `<optgroup label="Full orchestra: ${O.length} movements from OpenScore Orchestra (CC0)">` + O.map(orchOpt).join('') + '</optgroup>' : '') +
       '<option value="upload" disabled>Your MIDI file (load one below)</option>';
-    sel.onchange = () => { if (sel.value === 'upload' && uploaded) load(uploaded); else if (S[sel.value]) load(S[sel.value]); };
+    sel.onchange = () => {
+      const v = sel.value;
+      if (v === 'upload' && uploaded) return load(uploaded);
+      if (v.startsWith('orch:')) {
+        const key = v.slice(5);
+        if (cache[key]) return load(cache[key]);
+        pending = key; $('scTitle').textContent = 'Loading…'; $('scNote').textContent = ''; $('scSummary').textContent = '';
+        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js`;
+        tag.onerror = () => { $('scErr').textContent = 'Could not load that score file.'; pending = null; };
+        document.body.appendChild(tag); return;
+      }
+      if (S[v]) load(S[v]);
+    };
     $('scPlay').onclick = () => (playing ? stop() : play());
     $('scRestart').onclick = () => { seek(0); if (!playing) play(); };
     $('scTempo').oninput = () => { const b = beatNow; $('scTempoOut').textContent = Math.round(currentBpm()) + ' bpm'; seek(b); };
@@ -336,7 +354,7 @@
       const f = e.target.files[0]; if (!f) return;
       try {
         uploaded = parseMidi(await f.arrayBuffer()); uploaded.title = f.name;
-        const opt = sel.querySelector('option[value=upload]'); opt.disabled = false; opt.textContent = 'Uploaded — ' + f.name;
+        const opt = sel.querySelector('option[value="upload"]'); opt.disabled = false; opt.textContent = 'Uploaded — ' + f.name;
         sel.value = 'upload'; load(uploaded); $('scErr').textContent = '';
       } catch (err) { $('scErr').textContent = 'Could not read that file: ' + err.message; }
     };
