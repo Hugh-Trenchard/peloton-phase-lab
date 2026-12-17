@@ -1,0 +1,341 @@
+/* Peloton Phase Lab — sound. Translates the live peloton into music (Web Audio, no libraries).
+ * Copyright (C) 2026 Hugh Trenchard. Licensed under the GNU GPL, version 3 or later; see LICENSE.
+ *
+ * Mapping (see the "Hear the braid" panel on the page):
+ *  - Braid crossings. Riders are ordered by longitudinal position (front first). An overtake is counted when the
+ *    rider behind gets more than HYST metres ahead of the rider in front of it, so riders level with each other do
+ *    not flicker. Each overtake is an adjacent transposition at slot k: generator σk if the passer goes by on the
+ *    passed rider's left (greater lateral y), σk⁻¹ on its right. Each crossing rings a bell: the passer at its own
+ *    pitch, the passed rider a softer echo. σk sounds from the left, σk⁻¹ from the right.
+ *  - Pitch = the rider's distance behind the front rider, compressed logarithmically and read as degrees of the
+ *    current mode, front highest. A compact bunch is a close cluster; a line spreads across octaves; a dropped
+ *    group sits in its own low register.
+ *  - Formation chord: the distinct pitches of all riders, held as a pad (up to 14 voices), refreshed every
+ *    simulated second.
+ *  - Cx* sets the pad's brightness (filter) and loudness.
+ *  - PCR sets the pad's pulse: slow breathing when riders have capacity, a faster throb past the Scratch upper
+ *    quantile (0.738), and a low tritone drone that grows as PCR approaches and passes 1.
+ *  - Phase sets the mode, brightest when compact and relaxed, darkest when stretched and fatigued; a phase change
+ *    strikes a low gong.
+ */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const HYST = 0.3;            // m: an overtake counts once the passer is this far ahead
+  const MAX_NOTES_PER_S = 16;  // real-time cap on crossing bells (playback at 4× or 8× can produce many more)
+  const ROOT = 50;             // D3: mode root; the front rider sits two octaves above
+  const MODES = {              // brightest to darkest; phase → mode
+    Da: { name: 'Lydian', s: [0, 2, 4, 6, 7, 9, 11] },
+    Cs: { name: 'Ionian (major)', s: [0, 2, 4, 5, 7, 9, 11] },
+    Ccl: { name: 'Mixolydian', s: [0, 2, 4, 5, 7, 9, 10] },
+    Cch: { name: 'Dorian', s: [0, 2, 3, 5, 7, 9, 10] },
+    Dd: { name: 'Aeolian (minor)', s: [0, 2, 3, 5, 7, 8, 10] },
+    S: { name: 'Phrygian', s: [0, 1, 3, 5, 7, 8, 10] },
+    Sf: { name: 'Locrian', s: [0, 1, 3, 5, 6, 8, 10] },
+    Dcp: { name: 'Whole tone', s: [0, 2, 4, 6, 8, 10] }
+  };
+  const PHASE_COLOR = { Cs: '#2a78d6', Dd: '#eb6834', Ccl: '#1baf7a', Da: '#eda100', Sf: '#e87ba4', Cch: '#008300', S: '#6250d6', Dcp: '#e34948', Transitional: '#a8b3b1' };
+  const NETLOGO = ['#d73229', '#f16913', '#9d6e48', '#eded2f', '#59b03c', '#2cd13b', '#1d9f78', '#54c4c4', '#2d8dbe', '#345da9', '#7c50a4', '#a71b6a', '#e07f96'];
+  const riderColor = i => NETLOGO[i % NETLOGO.length];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+
+  let mode = MODES.Cs, phaseNow = null;
+  let order = [];                       // rider ids, front first, with hysteresis
+  let notes = [];                       // {t, m, id, g, k} for the score view (simulated time)
+  let chords = [];                      // {t, ms[], phase}
+  let word = [];                        // recent generators as text
+  let tokens = MAX_NOTES_PER_S, lastTok = 0;
+  let ctx = null, master, padBus, padFilter, trem, tremDepth, tensionGain, tensionOsc, reverb, wet, voices = [];
+  let liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
+
+  // ---------- pitch ----------
+  function degreeToMidi(deg) {            // deg 0 = front, larger = further back (lower)
+    const s = mode.s, n = s.length, top = 2 * n;    // front = root + 2 octaves
+    const d = top - deg, oct = Math.floor(d / n), i = ((d % n) + n) % n;
+    return ROOT + 12 * oct + s[i];
+  }
+  function riderMidi(r, xFront) {
+    const back = Math.max(0, xFront - r.x);
+    return clamp(degreeToMidi(Math.round(5 * Math.log(1 + back / 2))), 26, 98);
+  }
+
+  // ---------- audio graph ----------
+  function makeImpulse(sec) {
+    const len = Math.floor(ctx.sampleRate * sec), buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+    return buf;
+  }
+  function initAudio() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4;
+    master = ctx.createGain(); master.gain.value = +$('sndVol').value;
+    master.connect(comp); comp.connect(ctx.destination);
+    reverb = ctx.createConvolver(); reverb.buffer = makeImpulse(2.8);
+    wet = ctx.createGain(); wet.gain.value = 0.35; reverb.connect(wet); wet.connect(master);
+    // Pad: voices → filter → tremolo gain → bus.
+    padFilter = ctx.createBiquadFilter(); padFilter.type = 'lowpass'; padFilter.frequency.value = 900; padFilter.Q.value = 0.7;
+    trem = ctx.createGain(); trem.gain.value = 0.8;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.25; tremDepth = ctx.createGain(); tremDepth.gain.value = 0.15;
+    lfo.connect(tremDepth); tremDepth.connect(trem.gain); lfo.start();
+    lfo._self = lfo; trem._lfo = lfo;
+    padBus = ctx.createGain(); padBus.gain.value = 0.5;
+    padFilter.connect(trem); trem.connect(padBus); padBus.connect(master); padBus.connect(reverb);
+    for (let i = 0; i < 14; i++) {
+      const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle'; o2.type = 'sine'; o2.detune.value = 6; g.gain.value = 0;
+      o.connect(g); o2.connect(g); g.connect(padFilter); o.start(); o2.start();
+      voices.push({ o, o2, g });
+    }
+    // PCR tension: low tritone drone.
+    tensionOsc = ctx.createOscillator(); tensionOsc.type = 'sawtooth'; tensionOsc.frequency.value = mtof(ROOT - 24 + 6);
+    const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 320;
+    tensionGain = ctx.createGain(); tensionGain.gain.value = 0;
+    tensionOsc.connect(tf); tf.connect(tensionGain); tensionGain.connect(master); tensionOsc.start();
+  }
+
+  // ---------- classical guitar: Karplus–Strong plucked string with a nylon-string body ----------
+  // Range E2–B5 (MIDI 40–83, to the 19th fret); notes outside it are moved by octaves into range.
+  const GUITAR_LO = 40, GUITAR_HI = 83, gtrCache = new Map();
+  let body = null;
+  const inGuitar = m => { while (m < GUITAR_LO) m += 12; while (m > GUITAR_HI) m -= 12; return m; };
+  function pluckBuffer(m, soft) {
+    const key = m + (soft ? 's' : 'n');
+    if (gtrCache.has(key)) return gtrCache.get(key);
+    const sr = ctx.sampleRate, f = mtof(m), p = sr / f;
+    const t60 = clamp(4.2 * Math.sqrt(110 / f), 0.9, 5);        // low strings ring longer
+    const dur = Math.min(4, t60 * 0.9), n = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(1, n, sr), y = buf.getChannelData(0);
+    const D = p - 0.5, L = Math.floor(D), fr = D - L;            // averaging filter adds half a sample
+    const loss = Math.pow(10, -3 / (f * t60));                    // per-period loss for the T60
+    // excitation: noise, darkened (nylon, flesh of the finger; softer for the thumb-like echo), with the
+    // pluck point 1/7 of the string from the bridge (comb notch)
+    const exc = new Float32Array(L + 2); let lp = 0; const a = soft ? 0.25 : 0.55;
+    for (let i = 0; i < exc.length; i++) { lp += a * ((Math.random() * 2 - 1) - lp); exc[i] = lp; }
+    const b = Math.max(1, Math.round(exc.length / 7));
+    for (let i = exc.length - 1; i >= b; i--) exc[i] -= 0.9 * exc[i - b];
+    let zPrev = 0;
+    for (let i = 0; i < n; i++) {
+      if (i < exc.length) { y[i] = exc[i]; continue; }
+      const z = (1 - fr) * y[i - L] + fr * y[i - L - 1];
+      y[i] = loss * 0.5 * (z + zPrev); zPrev = z;
+    }
+    let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(y[i]));
+    const fade = Math.floor(sr * 0.05);
+    for (let i = 0; i < n; i++) { y[i] /= mx || 1; if (i > n - fade) y[i] *= (n - i) / fade; }
+    gtrCache.set(key, buf); return buf;
+  }
+  function makeBody() {
+    // sound-box resonances (air ~100 Hz, top plate ~220 Hz) and a gentle top-end roll-off
+    const a = ctx.createBiquadFilter(); a.type = 'peaking'; a.frequency.value = 105; a.Q.value = 1.4; a.gain.value = 5;
+    const t = ctx.createBiquadFilter(); t.type = 'peaking'; t.frequency.value = 225; t.Q.value = 1.6; t.gain.value = 3;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200; lp.Q.value = 0.5;
+    const g = ctx.createGain(); g.gain.value = 1;
+    a.connect(t); t.connect(lp); lp.connect(g); g.connect(master); g.connect(reverb);
+    return a;
+  }
+  function pluck(m, amp, pan, soft, when) {
+    if (!body) body = makeBody();
+    const src = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
+    src.buffer = pluckBuffer(inGuitar(m), soft); g.gain.value = amp; p.pan.value = pan;
+    src.connect(g); g.connect(p); p.connect(body); src.start(ctx.currentTime + 0.01 + (when || 0));
+  }
+  function strum(ms, amp, gap) {           // ms: high to low; strummed from the bass string up
+    const notes = [...new Set(ms.map(inGuitar))].sort((x, y) => x - y).slice(0, 6);
+    notes.forEach((m, i) => pluck(m, amp * (i === 0 ? 1.1 : 0.8), -0.3 + 0.6 * i / Math.max(1, notes.length - 1), true, i * gap));
+  }
+  const guitar = () => $('sndInstr').value === 'guitar';
+
+  function bell(m, amp, pan, id, solo) {
+    const t = ctx.currentTime + 0.01, f = mtof(m), dur = solo ? 1.8 : 1.2;
+    const g = ctx.createGain(), p = ctx.createStereoPanner(); p.pan.value = pan;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    // slight per-rider timbre: the upper partials shift with rider id
+    [[1, 1], [2.0 + 0.004 * (id % 13), 0.38], [3.0 + 0.011 * (id % 13), 0.18], [solo ? 4.16 : 5.4, 0.08]].forEach(([q, a]) => {
+      const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = f * q; og.gain.value = a;
+      o.connect(og); og.connect(g); o.start(t); o.stop(t + dur + 0.05);
+    });
+    g.connect(p); p.connect(master); p.connect(reverb);
+  }
+  function gong() {
+    const t = ctx.currentTime + 0.02, g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.22, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0008, t + 5);
+    [[1, 1], [2.41, 0.35], [3.9, 0.2], [5.3, 0.1]].forEach(([q, a]) => {
+      const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = mtof(ROOT - 12) * q; og.gain.value = a;
+      o.connect(og); og.connect(g); o.start(t); o.stop(t + 5.1);
+    });
+    g.connect(master); g.connect(reverb);
+  }
+
+  // ---------- hooks called by app.js ----------
+  function reset(sim) {
+    order = [...sim.riders].sort((p, q) => q.x - p.x).map(r => r.id);
+    notes = []; chords = []; word = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
+    fillSolo(sim); renderWord(); $('sndMode').textContent = mode.name;
+    if (liveWords) liveWords.reset();
+  }
+
+  function step(sim) {
+    const R = sim.riders, byId = new Map(R.map(r => [r.id, r]));
+    if (order.length !== R.length || order.some(id => !byId.has(id))) { order = [...R].sort((p, q) => q.x - p.x).map(r => r.id); return; }
+    const xFront = Math.max(...R.map(r => r.x));
+    let changed = true, guard = 0;
+    while (changed && guard++ < R.length) {
+      changed = false;
+      for (let k = 0; k < order.length - 1; k++) {
+        const a = byId.get(order[k]), b = byId.get(order[k + 1]);    // a ahead of b
+        if (b.x > a.x + HYST) {
+          order[k] = b.id; order[k + 1] = a.id; changed = true;
+          const left = b.y > a.y, gen = 'σ' + (k + 1) + (left ? '' : '⁻¹');
+          const mb = riderMidi(b, xFront), ma = riderMidi(a, xFront);
+          notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left });
+          word.push(gen); if (word.length > 40) word.shift(); total++;
+          if (liveWords) liveWords.push(k + 1, left ? 1 : -1, `${Math.floor(sim.t)} s`);
+          crossingSound(mb, ma, left, b.id, a.id, k);
+        }
+      }
+    }
+  }
+
+  function crossingSound(mb, ma, left, idB, idA, k) {
+    if (!on || !ctx || !$('sndCross').checked || scoreActive) return;
+    const now = ctx.currentTime;
+    tokens = Math.min(MAX_NOTES_PER_S, tokens + (now - lastTok) * MAX_NOTES_PER_S); lastTok = now;
+    if (tokens < 1) return; tokens -= 1;
+    const solo = +$('sndSolo').value, isSolo = solo >= 0 && (idB === solo || idA === solo);
+    const dim = solo >= 0 && !isSolo ? 0.25 : 1;
+    const pan = (left ? -0.65 : 0.65);
+    const amp = dim * (isSolo ? 1.8 : 1);
+    if (guitar()) {   // passer: a firm finger pluck; passed rider: a softer, darker answer
+      pluck(mb, 0.5 * amp, pan * 0.8, false, 0);
+      pluck(ma, 0.22 * amp, -pan * 0.4, true, 0.09);
+      return;
+    }
+    bell(mb, 0.16 * amp, pan, idB, isSolo && idB === solo);
+    setTimeout(() => { if (on) bell(ma, 0.07 * amp, -pan * 0.5, idA, isSolo && idA === solo); }, 70);
+  }
+
+  function sample(sim, phaseRow) {
+    const R = sim.riders, xFront = Math.max(...R.map(r => r.x));
+    const ph = phaseRow ? phaseRow.phase : null;
+    // a phase must hold for 3 s before the mode changes (labels can flicker between neighbouring phases)
+    if (ph === candidate) candRun++; else { candidate = ph; candRun = 1; }
+    if (ph && ph !== 'Transitional' && MODES[ph] && ph !== phaseNow && (candRun >= 3 || phaseNow === null)) {
+      const first = phaseNow === null; phaseNow = ph; mode = MODES[ph]; phaseLog.push(ph);
+      $('sndMode').textContent = `${mode.name} · ${ph}`;
+      word.push('‖' + ph); if (word.length > 40) word.shift();
+      if (on && ctx && !first && $('sndGong').checked) {
+        if (guitar()) strum([0, 4, 7, 12, 16, 19].map(i => degreeToMidi(14 - i)), 0.55, 0.028); else gong();
+      }
+    }
+    const ms = [...new Set(R.map(r => riderMidi(r, xFront)))].sort((a, b) => b - a);
+    chords.push({ t: sim.t, ms, phase: ph }); if (chords.length > 400) chords.shift();
+    notes = notes.filter(n => n.t > sim.t - 40);
+    lastCx = sim.metric.cx || 1; lastPcr = sim.metric.pcr || 0;
+    renderWord();
+    if (!on || !ctx) return;
+    const t = ctx.currentTime, pad = $('sndPad').checked && !guitar() && !scoreActive;
+    if (guitar() && $('sndPad').checked && !scoreActive) {
+      // arpeggiate the formation chord; the higher the PCR, the faster and more often (calm at low PCR)
+      const pc = clamp(lastPcr, 0, 1.4), every = pc < 0.488 ? 3 : pc < 0.738 ? 2 : 1;
+      if (Math.round(sim.t) % every === 0) {
+        const pickG = ms.length <= 6 ? ms : [0, 1, 2, 3, 4, 5].map(i => ms[Math.round(i * (ms.length - 1) / 5)]);
+        strum(pickG, 0.16 + 0.12 * clamp((lastCx - 1) / 1.6, 0, 1), pc < 0.738 ? 0.16 : 0.07);
+        if (pc > 0.9) pluck(ROOT - 24 + 6 + 12, 0.25, 0, true, 0.02);   // tension: tritone bass note
+      }
+    }
+    // choose up to 14 pitches spread through the chord
+    const pick = ms.length <= voices.length ? ms : voices.map((_, i) => ms[Math.round(i * (ms.length - 1) / (voices.length - 1))]);
+    const cxN = clamp((lastCx - 1) / 1.6, 0, 1);
+    voices.forEach((v, i) => {
+      const m = pick[i];
+      if (m === undefined || !pad) { v.g.gain.setTargetAtTime(0, t, 0.3); return; }
+      v.o.frequency.setTargetAtTime(mtof(m), t, 0.15); v.o2.frequency.setTargetAtTime(mtof(m), t, 0.15);
+      v.g.gain.setTargetAtTime(0.11 / Math.sqrt(pick.length), t, 0.3);
+    });
+    padFilter.frequency.setTargetAtTime(350 + 3200 * cxN * cxN, t, 0.4);
+    padBus.gain.setTargetAtTime(0.35 + 0.45 * cxN, t, 0.5);
+    // PCR: breathing → throb
+    const p = clamp(lastPcr, 0, 1.4);
+    trem._lfo.frequency.setTargetAtTime(p < 0.738 ? 0.15 + 0.6 * p : 0.6 + 14 * (p - 0.738), t, 0.5);
+    tremDepth.gain.setTargetAtTime(p < 0.488 ? 0.08 : p < 0.738 ? 0.15 : 0.32, t, 0.5);
+    tensionGain.gain.setTargetAtTime(pad ? 0.07 * clamp((p - 0.738) / 0.3, 0, 1) : 0, t, 0.6);
+  }
+
+  // ---------- UI ----------
+  function fillSolo(sim) {
+    const sel = $('sndSolo'), keep = sel.value;
+    sel.innerHTML = '<option value="-1">Everyone equally</option>' +
+      sim.riders.map(r => `<option value="${r.id}">Rider ${r.id + 1} (${Math.round(r.mso)} W)</option>`).join('');
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  }
+  function renderWord() {
+    const el = $('sndWord');
+    el.textContent = word.length ? word.slice(-28).join(' ') : 'Waiting for the first overtake…';
+    $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → brightness · PCR ${lastPcr.toFixed(2)} → pulse`;
+  }
+
+  function drawScore() {
+    const cv = $('sndScore'), lab = window.PelotonLab;
+    if (cv && lab && lab.sim()) {
+      const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+      const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      const sim = lab.sim(), t1 = sim.t, span = 30, t0 = t1 - span, left = 40, right = w - 10, top = 10, bottom = h - 26;
+      const X = t => left + (t - t0) / span * (right - left), Y = m => bottom - (m - 34) / (98 - 34) * (bottom - top);
+      g.font = '11px system-ui'; g.fillStyle = '#536d71';
+      for (let m = 38; m <= 98; m += 12) { g.strokeStyle = '#e3eae8'; g.beginPath(); g.moveTo(left, Y(m)); g.lineTo(right, Y(m)); g.stroke(); }
+      g.fillText('high', 6, top + 8); g.fillText('low', 10, bottom);
+      // formation chord as faint bars
+      chords.forEach((c, i) => {
+        if (c.t < t0 - 1) return; const x0 = X(c.t - 1), x1 = X(c.t);
+        g.fillStyle = 'rgba(20,125,128,0.16)'; c.ms.forEach(m => g.fillRect(x0, Y(m) - 1.5, x1 - x0, 3));
+        g.fillStyle = c.phase ? PHASE_COLOR[c.phase] : '#eef2f1'; g.fillRect(x0, bottom + 6, x1 - x0 + 0.5, 8);
+      });
+      g.fillStyle = '#536d71'; g.fillText('phase', 2, bottom + 14);
+      const vis = notes.filter(n => n.t >= t0);
+      vis.forEach(n => {
+        const x = X(n.t), y = Y(n.m);
+        g.fillStyle = riderColor(n.id); g.strokeStyle = '#12343d'; g.lineWidth = 0.6;
+        g.beginPath(); if (n.left) g.arc(x, y, 4, 0, 7); else g.rect(x - 3.5, y - 3.5, 7, 7); g.fill(); g.stroke();
+        if (vis.length < 70) { g.fillStyle = '#12343d'; g.fillText(n.g, x + 5, y - 4); }
+      });
+      g.fillStyle = '#536d71'; g.fillText(`${Math.max(0, Math.floor(t0))} s`, left, h - 2); g.fillText(`${Math.floor(t1)} s`, right - 30, h - 2);
+      if (ctx && on && !scoreActive) { const paused = lab.paused(); if (paused && ctx.state === 'running') ctx.suspend(); if (!paused && ctx.state === 'suspended') ctx.resume(); }
+    }
+    requestAnimationFrame(drawScore);
+  }
+
+  function toggle() {
+    if (!ctx) initAudio();
+    on = !on;
+    if (on) { ctx.resume(); master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.1); }
+    else master.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+    $('sndToggle').textContent = on ? 'Mute' : 'Turn sound on';
+    $('sndToggle').classList.toggle('secondary', on);
+  }
+
+  // Shared instrument for score mode (score.js).
+  const audio = {
+    ensure() { if (!ctx) initAudio(); if (ctx.state !== 'running') ctx.resume(); return ctx; },
+    time: () => ctx ? ctx.currentTime : 0,
+    begin() { audio.ensure(); scoreActive = true; master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.05);
+      voices.forEach(v => v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2)); tensionGain.gain.setTargetAtTime(0, ctx.currentTime, 0.2); },
+    end() { scoreActive = false; if (ctx && !on) master.gain.setTargetAtTime(0, ctx.currentTime, 0.3); },
+    // absolute-time versions of pluck and bell, for a look-ahead scheduler
+    pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
+    bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
+  };
+  window.PelotonSound = { audio, reset, step, sample, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState !== 'loading') init();
+  function init() {
+    if (inited) return; inited = true;
+    if (window.BraidWords) { liveWords = window.BraidWords.finder({ letters: 'sndLetters', list: 'sndWordList', count: 'sndWordCount', signs: 'sndCase' }); liveWords.reset(); }
+    $('sndToggle').onclick = toggle;
+    $('sndVol').oninput = () => { if (ctx && on) master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.05); };
+    $('sndPad').onchange = () => { if (!$('sndPad').checked && ctx) voices.forEach(v => v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2)); };
+    if (window.PelotonLab && window.PelotonLab.sim()) reset(window.PelotonLab.sim());
+    requestAnimationFrame(drawScore);
+  }
+})();
