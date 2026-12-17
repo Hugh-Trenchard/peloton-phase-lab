@@ -27,7 +27,7 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let P = null;                          // the prepared piece
-  let playing = false, startAt = 0, beatNow = 0, ptr = [], timer = null, uploaded = null;
+  let playing = false, startAt = 0, beatNow = 0, ptr = [], timer = null, uploaded = null, words = null, wordStep = 0;
 
   // ---------- preparing a piece ----------
   function prepare(piece) {
@@ -261,15 +261,47 @@
   function frame() {
     if (P) {
       if (playing) beatNow = clamp((window.PelotonSound.audio.time() - startAt) / spb(), 0, P.total);
-      drawRoad(beatNow); drawRoll(beatNow); drawOverview(beatNow); renderWord(beatNow);
+      drawRoad(beatNow); drawRoll(beatNow); drawOverview(beatNow); renderWord(beatNow); feedWords(beatNow);
     }
     requestAnimationFrame(frame);
+  }
+
+  // ---------- words: feed crossings to the word finder as the playhead passes them ----------
+  function feedWords(b) {
+    if (!words) return;
+    const cur = stepAt(b);
+    if (cur < wordStep) { words.reset(); wordStep = 0; }
+    for (let s = wordStep + 1; s <= cur; s++) for (const ev of P.gens[s]) words.push(ev.k, ev.sign, `beat ${Math.floor(s * STEP) + 1}`);
+    wordStep = Math.max(wordStep, cur);
+  }
+  // ---------- ride a word: text -> braid -> a piece the riders perform ----------
+  // Letter a..z = σ1..σ26 (capital = inverse), one letter per beat; a space is a beat with no pass. Riders sit two
+  // semitones apart, front highest. For σk the rider in slot k+1 climbs past the one ahead (an active overtake);
+  // for σk⁻¹ the rider in slot k drops back past the one behind; half a beat later both settle into their new slots.
+  function textPiece(text) {
+    const chars = [...text.slice(0, 300)];
+    const slots = chars.map(c => /[a-z]/i.test(c) ? c.toLowerCase().charCodeAt(0) - 96 : 0);
+    const N = clamp(Math.max(2, ...slots) + 1, 3, 27), TOP = 86, Pp = r => TOP - 2 * r;
+    const order = [...Array(N).keys()], notes = order.map(i => [[0, 1, Pp(i)]]);
+    let b = 1;
+    chars.forEach((c, j) => {
+      const k = slots[j];
+      if (!k) { if (c === ' ') b += 1; return; }
+      const a = order[k - 1], z = order[k];          // a ahead (slot k), z behind (slot k+1)
+      if (c === c.toLowerCase()) notes[z].push([b, 0.5, Pp(k - 1) + 1]);
+      else notes[a].push([b, 0.5, Pp(k) - 1]);
+      notes[z].push([b + 0.5, 0.5, Pp(k - 1)]); notes[a].push([b + 0.5, 0.5, Pp(k)]);
+      order[k - 1] = z; order[k] = a; b += 1;
+    });
+    return { title: `“${text.slice(0, 60)}${text.length > 60 ? '…' : ''}” ridden as a braid`, style: 'Typed text', bpm: 100, meter: 4,
+      voices: order.map((_, i) => ({ name: `Rider ${i + 1}`, notes: notes[i] })).sort((p, q) => +p.name.slice(6) - +q.name.slice(6)),
+      note: `${N} riders. Each letter is one pass: a = σ1 (between the 1st and 2nd riders), b = σ2, …, capitals the inverse (the rider ahead drops back). A space is a beat with no pass.` };
   }
 
   // ---------- loading ----------
   function load(piece) {
     if (playing) stop();
-    P = prepare(piece); beatNow = 0; seek(0);
+    P = prepare(piece); beatNow = 0; seek(0); wordStep = 0; if (words) words.reset();
     $('scTitle').textContent = piece.title; $('scStyle').textContent = piece.style;
     $('scNote').textContent = piece.note; $('scSummary').textContent = summary(P);
     $('scTempoOut').textContent = Math.round(currentBpm()) + ' bpm';
@@ -358,9 +390,12 @@
         sel.value = 'upload'; load(uploaded); $('scErr').textContent = '';
       } catch (err) { $('scErr').textContent = 'Could not read that file: ' + err.message; }
     };
+    if (window.BraidWords) words = window.BraidWords.finder({ letters: 'scLetters', list: 'scWordList', count: 'scWordCount', signs: 'scCase' });
+    const ride = () => { const t = $('scText').value.trim(); if (!t) return; if (playing) stop(); load(textPiece(t)); sel.value = ''; play(); };
+    $('scRide').onclick = ride; $('scText').onkeydown = e => { if (e.key === 'Enter') ride(); };
     const first = Object.keys(S)[0]; if (first) load(S[first]);
     requestAnimationFrame(frame);
   }
-  window.ScoreMode = { piece: () => P };   // read-only, for checks
+  window.ScoreMode = { piece: () => P, textPiece: t => textPiece(t), words: () => words };   // read-only, for checks
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

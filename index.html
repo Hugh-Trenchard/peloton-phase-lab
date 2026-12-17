@@ -154,6 +154,9 @@
       <canvas id="sndScore" aria-label="Scrolling score of the last 30 simulated seconds: formation chord as bars, overtakes as notes labelled with their braid generator"></canvas>
       <p class="sndword">Last 30 simulated seconds. Bars: the formation chord. Notes: overtakes, ● passing on the left (σ), ■ on the right (σ⁻¹), coloured by rider.</p>
       <p class="sndword"><span>Braid word, latest last:</span> <code id="sndWord"></code></p>
+      <div class="bwords"><p class="sndword"><span>Braid as letters (a = σ1, b = σ2, …; capitals are inverses, A = σ1⁻¹):</span> <code id="sndLetters">—</code></p>
+      <p class="sndword"><span>Words found</span> <b id="sndWordCount"></b> <label class="check"><input type="checkbox" id="sndCase" checked> ignore left/right (capitals count)</label></p>
+      <div id="sndWordList" class="wordlist"></div></div>
     </div>
   </div>
   <details><summary>How the peloton becomes music</summary>
@@ -177,6 +180,7 @@
     <label class="check"><input type="checkbox" id="scLoop"> Loop</label>
     <label class="file">Load a MIDI file <input id="scFile" type="file" accept=".mid,.midi,audio/midi"></label>
   </div>
+  <div class="scride"><label>Ride a word or sentence <input id="scText" type="text" maxlength="300" placeholder="peloton" autocomplete="off"></label> <button id="scRide" class="secondary">Ride it</button> <span>Each letter is one pass: a = σ1, b = σ2, …; capitals pass on the other side.</span></div>
   <p id="scErr" class="scerr"></p>
   <div class="schead"><div><b id="scTitle"></b> <span id="scStyle" class="sctag"></span><p id="scNote"></p></div>
     <div class="scmetrics"><div><span>State (analogue)</span><b id="scState">—</b></div><div><span>Group length</span><b id="scLen">—</b></div><div><span>Cx*, last 4 beats</span><b id="scCx">—</b></div></div></div>
@@ -188,8 +192,12 @@
   <canvas id="scOverview" aria-label="Whole-piece braid overview; click to jump"></canvas>
   <p class="sccap">Whole piece as a braid. Click to jump. Marks underneath: beats with Cx* above the Scratch quantiles (amber above 1.693, red above 2.099).</p>
   <p class="sndword"><span>Braid word so far:</span> <code id="scWord"></code></p>
+  <p class="sndword"><span>Braid as letters:</span> <code id="scLetters">—</code></p>
+  <p class="sndword"><span>Words found</span> <b id="scWordCount"></b> <label class="check"><input type="checkbox" id="scCase" checked> ignore left/right (capitals count)</label></p>
+  <div id="scWordList" class="wordlist"></div>
   <p id="scSummary" class="scsum"></p>
   <details><summary>How a score becomes a peloton</summary>
+    <p><b>Braids as words.</b> Braid theory writes σ1, σ2, σ3, … as a, b, c, … and their inverses as A, B, C, … (in score mode a capital is a drop-back; in the live peloton, a pass on the right). Every braid word is then a string of letters, and every word is a braid: <i>peloton</i> = σ16 σ5 σ12 σ15 σ20 σ15 σ14 on 21 riders. As the peloton moves, “Words found” lists English words in the letter stream: spelled exactly, or ≈ the same braid once passes at least two places apart, which are independent, are put in another order (so <i>ac</i> = <i>ca</i>; compared by Cartier–Foata normal form, without Artin's relation <i>aba</i> = <i>bab</i>). A field of N riders only has the letters up to the (N−1)th, and many short words turn up by chance. Type a word or sentence and press Ride it to watch the riders perform it. Word list: 14,842 common English words from wordfreq (CC BY-SA 4.0) that Webster's Second International lists in lowercase (so no names).</p>
     <p><b>Riders and places.</b> Each voice is a rider, and its pitch sets how far ahead it rides: 0.6 m of road per semitone below the highest voice. A chord in close position is a compact bunch; wide spacing, such as a walking bass two octaves under a melody, is a stretched line. Riders in unison ride side by side. During a rest a rider holds its place but falls silent (drawn faded). The score is read on a sixteenth-note grid.</p>
     <p><b>Movement.</b> By default no rider ever loses ground. When a voice falls, its rider holds its speed and the others move up past it; when a voice rises, its rider moves up. The gaps between riders are still set by the score, so the picture matches the music; only the frame changes. The road markings show the bunch's progress over the ground, and the view eases forward after a surge. Riders ride in staggered lanes by their place in the group (with 8 riders or more, numbered by voice). "Relative to the front" shows the gaps alone, with the front rider fixed.</p>
     <p><b>Overtakes.</b> When one voice crosses another, the riders exchange neighbouring places: braid generator σ<sub>k</sub>, with k the place counted from the front. Pitch has no left or right, so the sign is a convention: σ<sub>k</sub> when the rider from behind climbs past (an active overtake, drawn on the left), σ<sub>k</sub><sup>−1</sup> when the rider ahead drops back past it (drawn on the right).</p>
@@ -277,6 +285,8 @@
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
 <script src="model.js"></script>
 <script src="app.js"></script>
+<script src="words.js"></script>
+<script src="braidwords.js"></script>
 <script src="sound.js"></script>
 <script src="scores/samples.js"></script>
 <script src="scores/orchestra/index.js"></script>

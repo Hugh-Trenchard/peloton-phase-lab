@@ -27,6 +27,8 @@ No installation, server, build step or internet connection is needed. Keep `inde
 | `score.js` | Score mode: a musical score (bundled samples or a MIDI file) read and played as a peloton. Added December 2026 |
 | `scores/samples.js` | Sample scores for score mode (symphonic excerpts from the MCTL Symphony Dataset, MIT licence: see `scores/MCTL-LICENSE.txt`) |
 | `scores/orchestra/` | 50 full-orchestra excerpts for score mode (OpenScore Orchestra via the Hauptstimme corpus, scores CC0), one file per piece, loaded on demand |
+| `braidwords.js` | Braid words in letters (a = σ1, A = σ1⁻¹) and the "Words found" finder; "Ride a word" |
+| `words.js` | English word list for the finder, derived from wordfreq data: licensed CC BY-SA 4.0 (the rest of the lab is GPL) |
 | `sound.js` | Sound layer: the live braid as music (Web Audio). Added December 2026 |
 | `tests/model.test.js` | 20 numerical and behavioural checks. Run with Node.js: `node tests/model.test.js` |
 | `documentation/Peloton_Phase_Lab_ODD.pdf` | Full model description in the ODD protocol (also as `.md`) |

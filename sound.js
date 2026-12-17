@@ -47,7 +47,7 @@
   let word = [];                        // recent generators as text
   let tokens = MAX_NOTES_PER_S, lastTok = 0;
   let ctx = null, master, padBus, padFilter, trem, tremDepth, tensionGain, tensionOsc, reverb, wet, voices = [];
-  let scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
+  let liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
 
   // ---------- pitch ----------
   function degreeToMidi(deg) {            // deg 0 = front, larger = further back (lower)
@@ -172,6 +172,7 @@
     order = [...sim.riders].sort((p, q) => q.x - p.x).map(r => r.id);
     notes = []; chords = []; word = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
     fillSolo(sim); renderWord(); $('sndMode').textContent = mode.name;
+    if (liveWords) liveWords.reset();
   }
 
   function step(sim) {
@@ -189,6 +190,7 @@
           const mb = riderMidi(b, xFront), ma = riderMidi(a, xFront);
           notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left });
           word.push(gen); if (word.length > 40) word.shift(); total++;
+          if (liveWords) liveWords.push(k + 1, left ? 1 : -1, `${Math.floor(sim.t)} s`);
           crossingSound(mb, ma, left, b.id, a.id, k);
         }
       }
@@ -329,6 +331,7 @@
   if (document.readyState !== 'loading') init();
   function init() {
     if (inited) return; inited = true;
+    if (window.BraidWords) { liveWords = window.BraidWords.finder({ letters: 'sndLetters', list: 'sndWordList', count: 'sndWordCount', signs: 'sndCase' }); liveWords.reset(); }
     $('sndToggle').onclick = toggle;
     $('sndVol').oninput = () => { if (ctx && on) master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.05); };
     $('sndPad').onchange = () => { if (!$('sndPad').checked && ctx) voices.forEach(v => v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2)); };
