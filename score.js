@@ -223,7 +223,7 @@
   function renderWord(b) {
     const past = P.word.filter(x => x.t <= b).slice(-24).map(x => x.txt);
     $('scWord').textContent = past.length ? past.join(' ') : '—';
-    $('scClock').textContent = `beat ${Math.floor(b) + 1} of ${Math.round(P.total)} · bar ${Math.floor(b / (P.piece.meter || 4)) + 1}`;
+    $('scClock').textContent = `beat ${Math.min(Math.round(P.total), Math.floor(b) + 1)} of ${Math.round(P.total)} · bar ${Math.floor(b / (P.piece.meter || 4)) + 1}`;
   }
 
   // ---------- playback ----------
@@ -252,11 +252,17 @@
     const A = window.PelotonSound.audio; A.ensure(); A.begin();
     if (beatNow >= P.total - 0.01) beatNow = 0;
     playing = true; seek(beatNow); timer = setInterval(schedule, 40); schedule();
-    $('scPlay').textContent = 'Pause';
+    $('scPlay').textContent = 'Pause'; rideButtons();
   }
   function stop() {
-    playing = false; clearInterval(timer); timer = null; $('scPlay').textContent = 'Play';
+    playing = false; clearInterval(timer); timer = null; $('scPlay').textContent = 'Play'; rideButtons();
     window.PelotonSound.audio.end();
+  }
+  let riding = false;   // the loaded piece is a ridden word
+  function rideButtons() {
+    const b = $('scRidePause'); if (!b) return;
+    b.disabled = !riding;
+    b.textContent = playing ? 'Pause' : !riding || beatNow <= 0 ? 'Pause' : beatNow >= P.total - 0.01 ? 'Replay' : 'Resume';
   }
   function frame() {
     if (P) {
@@ -301,7 +307,7 @@
   // ---------- loading ----------
   function load(piece) {
     if (playing) stop();
-    P = prepare(piece); beatNow = 0; seek(0); wordStep = 0; if (words) words.reset();
+    P = prepare(piece); beatNow = 0; seek(0); wordStep = 0; if (words) words.reset(); riding = piece.style === 'Typed text'; rideButtons();
     $('scTitle').textContent = piece.title; $('scStyle').textContent = piece.style;
     $('scNote').textContent = piece.note; $('scSummary').textContent = summary(P);
     $('scTempoOut').textContent = Math.round(currentBpm()) + ' bpm';
@@ -372,7 +378,7 @@
         const key = v.slice(5);
         if (cache[key]) return load(cache[key]);
         pending = key; $('scTitle').textContent = 'Loading…'; $('scNote').textContent = ''; $('scSummary').textContent = '';
-        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261217c`;
+        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261217d`;
         tag.onerror = () => { $('scErr').textContent = 'Could not load that score file.'; pending = null; };
         document.body.appendChild(tag); return;
       }
@@ -392,6 +398,7 @@
     };
     if (window.BraidWords) words = window.BraidWords.finder({ letters: 'scLetters', list: 'scWordList', count: 'scWordCount', signs: 'scCase' });
     const ride = () => { const t = $('scText').value.trim(); if (!t) return; if (playing) stop(); load(textPiece(t)); sel.value = ''; play(); };
+    $('scRidePause').onclick = () => { if (playing) stop(); else if (riding) play(); };
     $('scRide').onclick = ride; $('scText').onkeydown = e => { if (e.key === 'Enter') ride(); };
     document.querySelectorAll('[data-ride]').forEach(btn => { btn.onclick = () => { $('scText').value = btn.dataset.ride; ride(); }; });
     const first = Object.keys(S)[0]; if (first) load(S[first]);

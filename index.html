@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peloton Phase Lab with sound</title>
 <meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
-<link rel="stylesheet" href="style.css?v=20261217c">
+<link rel="stylesheet" href="style.css?v=20261217d">
 </head>
 <body>
 <header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB</a><h1>One group, shifting dynamics through speed</h1></div><p class="deck">A peloton holds together through shared shelter. Raise the pace and riders lose the spare capacity to move up, so the group lines out; raise it further and the weakest cannot hold a wheel, and anyone stuck behind them goes too.</p><a href="#method">About the model</a></header>
@@ -186,7 +186,7 @@
   <div class="ridecard" id="rideCard">
     <h3>Ride a word</h3>
     <p>Type a word or sentence and the riders perform it as a braid: each letter is one pass (a = σ1, b = σ2, …), capitals pass the other way, a space is a beat with no pass.</p>
-    <div class="scride"><input id="scText" type="text" maxlength="300" placeholder="Type a word, e.g. peloton" autocomplete="off" aria-label="Word or sentence to ride"> <button id="scRide">Ride it</button>
+    <div class="scride"><input id="scText" type="text" maxlength="300" placeholder="Type a word, e.g. peloton" autocomplete="off" aria-label="Word or sentence to ride"> <button id="scRide">Ride it</button> <button id="scRidePause" class="secondary" disabled>Pause</button>
       <span class="examples">Try: <button class="secondary small" data-ride="peloton">peloton</button> <button class="secondary small" data-ride="the bike race">the bike race</button> <button class="secondary small" data-ride="abcdefghijk">abcdefghijk (paceline)</button> <button class="secondary small" data-ride="aBaB cDcD">aBaB cDcD</button></span></div>
   </div>
   <canvas id="scRoad" aria-label="Overhead road view: one rider per voice, positioned by pitch, front at right"></canvas>
@@ -288,13 +288,13 @@
 </section>
 </main>
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
-<script src="model.js?v=20261217c"></script>
-<script src="app.js?v=20261217c"></script>
-<script src="words.js?v=20261217c"></script>
-<script src="braidwords.js?v=20261217c"></script>
-<script src="sound.js?v=20261217c"></script>
-<script src="scores/samples.js?v=20261217c"></script>
-<script src="scores/orchestra/index.js?v=20261217c"></script>
-<script src="score.js?v=20261217c"></script>
+<script src="model.js?v=20261217d"></script>
+<script src="app.js?v=20261217d"></script>
+<script src="words.js?v=20261217d"></script>
+<script src="braidwords.js?v=20261217d"></script>
+<script src="sound.js?v=20261217d"></script>
+<script src="scores/samples.js?v=20261217d"></script>
+<script src="scores/orchestra/index.js?v=20261217d"></script>
+<script src="score.js?v=20261217d"></script>
 </body>
 </html>
