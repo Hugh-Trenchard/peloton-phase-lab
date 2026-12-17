@@ -372,7 +372,7 @@
         const key = v.slice(5);
         if (cache[key]) return load(cache[key]);
         pending = key; $('scTitle').textContent = 'Loading…'; $('scNote').textContent = ''; $('scSummary').textContent = '';
-        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261217b`;
+        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261217c`;
         tag.onerror = () => { $('scErr').textContent = 'Could not load that score file.'; pending = null; };
         document.body.appendChild(tag); return;
       }
@@ -393,6 +393,7 @@
     if (window.BraidWords) words = window.BraidWords.finder({ letters: 'scLetters', list: 'scWordList', count: 'scWordCount', signs: 'scCase' });
     const ride = () => { const t = $('scText').value.trim(); if (!t) return; if (playing) stop(); load(textPiece(t)); sel.value = ''; play(); };
     $('scRide').onclick = ride; $('scText').onkeydown = e => { if (e.key === 'Enter') ride(); };
+    document.querySelectorAll('[data-ride]').forEach(btn => { btn.onclick = () => { $('scText').value = btn.dataset.ride; ride(); }; });
     const first = Object.keys(S)[0]; if (first) load(S[first]);
     requestAnimationFrame(frame);
   }
