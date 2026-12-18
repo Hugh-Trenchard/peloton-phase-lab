@@ -16,6 +16,10 @@
  *    attack, a bridge, moving up); otherwise it is deceleration-driven (a leader swinging off, a rider fading). An
  *    accelerating pass rises into a firm pluck from the passer; a decelerating one falls into a soft pluck from the
  *    rider dropping back. The panel shows the share of each over the last 60 simulated seconds.
+ *  - Upper voice (optional, piccolo or whistle): crossing notes in the top octave (D5 up to the front rider's D6,
+ *    roughly passes among the first four places) are taken by a held wind voice instead of the plucked instrument.
+ *    It sounds continuously, moving with a short glide to each new top-octave crossing and holding that note until
+ *    the next, so it traces the head of the race; its volume follows the effort of the rider who set the note.
  *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
  *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
  *    quantiles snare on 2 and 4 and eighth-note hats; above 0.738 kick on every beat and sixteenth hats; above PCR 1
@@ -204,6 +208,38 @@
     else g.connect(p);
     p.connect(master); p.connect(reverb);
   }
+  // ---------- held upper voice: piccolo or whistle ----------
+  const UPPER = ROOT + 24;      // D5: the top octave of the crossing notes
+  let wind = null;
+  function windVoice() {
+    if (wind) return wind;
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
+    const nz = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), gn = ctx.createGain();
+    const vib = ctx.createOscillator(), vibG = ctx.createGain(), out = ctx.createGain(), p = ctx.createStereoPanner();
+    o1.type = 'sine'; o2.type = 'triangle'; g2.gain.value = 0.18;
+    nz.buffer = noise(); nz.loop = true; bp.type = 'bandpass'; bp.Q.value = 9; gn.gain.value = 0.05;
+    vib.frequency.value = 5.6; vibG.gain.value = 0; vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
+    o1.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
+    out.gain.value = 0; p.pan.value = 0.15; out.connect(p); p.connect(master); p.connect(reverb);
+    [o1, o2, nz, vib].forEach(n => n.start());
+    wind = { o1, o2, g2, bp, gn, vibG, out, m: null };
+    return wind;
+  }
+  function windNote(m, amp) {           // glide to m and hold it
+    const kind = $('sndUpper').value, w = windVoice(), t = ctx.currentTime;
+    const f = mtof(kind === 'piccolo' ? m + 12 : m);
+    w.o1.frequency.setTargetAtTime(f, t, w.m === null ? 0.001 : 0.035);
+    w.o2.frequency.setTargetAtTime(2 * f, t, w.m === null ? 0.001 : 0.035);
+    w.bp.frequency.setTargetAtTime(f, t, 0.035);
+    w.g2.gain.setTargetAtTime(kind === 'piccolo' ? 0.2 : 0.04, t, 0.1);       // piccolo brighter, whistle purer
+    w.gn.gain.setTargetAtTime(kind === 'piccolo' ? 0.04 : 0.11, t, 0.1);      // whistle breathier
+    w.vibG.gain.setTargetAtTime(kind === 'piccolo' ? 14 : 5, t, 0.4);         // vibrato depth, cents
+    w.out.gain.setTargetAtTime(amp, t, w.m === null ? 0.08 : 0.05);
+    w.m = m;
+  }
+  function windOff() { if (wind) { wind.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); wind.m = null; } }
+  const upperOn = () => $('sndUpper').value !== 'off';
+
   // ---------- drum kit (synthesised) and its PCR beat ----------
   let noiseBuf = null, drumNext = 0, drumStep = 0, drumTimer = null;
   function noise() {
@@ -318,33 +354,41 @@
     const loud = r => useEffort ? 0.25 + 1.15 * effort(r) : 1;                     // effort sets loudness
     const tone = r => useDraft ? 700 * Math.pow(10, 1.05 * exposure(r)) : 0;        // ~700 Hz sheltered .. ~7.8 kHz exposed
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
+    // with an upper voice, notes in the top octave go to the held piccolo or whistle instead
+    const up = upperOn() && !scoreActive;
+    const P = (m, ...a) => (up && m >= UPPER) ? null : pluck(m, ...a);
+    const B = (m, ...a) => (up && m >= UPPER) ? null : bell(m, ...a);
+    if (up) {
+      const top = Math.max(mb, ma), who = mb >= ma ? rb : ra;
+      if (top >= UPPER) windNote(top, 0.06 + 0.14 * (useEffort ? effort(who) : 0.5));
+    }
     const cue = $('sndCause').checked;
     if (guitar()) {
       if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
-        pluck(mb - 2, 0.2 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
-        pluck(mb, 0.55 * amp * loud(rb), pan * 0.8, false, 0.06, tone(rb), hold, L);
-        pluck(ma, 0.18 * amp * loud(ra), -pan * 0.4, true, 0.15, tone(ra), hold, L);
+        P(mb - 2, 0.2 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
+        P(mb, 0.55 * amp * loud(rb), pan * 0.8, false, 0.06, tone(rb), hold, L);
+        P(ma, 0.18 * amp * loud(ra), -pan * 0.4, true, 0.15, tone(ra), hold, L);
       } else if (cue) {            // deceleration: the rider dropping back leads, falling softly into its new note
-        pluck(ma + 2, 0.22 * amp * loud(ra), -pan * 0.4, true, 0, tone(ra), hold, L);
-        pluck(ma, 0.38 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
-        pluck(mb, 0.2 * amp * loud(rb), pan * 0.8, true, 0.17, tone(rb), hold, L);
+        P(ma + 2, 0.22 * amp * loud(ra), -pan * 0.4, true, 0, tone(ra), hold, L);
+        P(ma, 0.38 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
+        P(mb, 0.2 * amp * loud(rb), pan * 0.8, true, 0.17, tone(rb), hold, L);
       } else {                     // passer: a firm finger pluck; passed rider: a softer answer
-        pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
-        pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
+        P(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
+        P(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
       }
       return;
     }
     if (cue && acc) {
-      bell(mb - 2, 0.06 * amp * loud(rb), pan, idB, false, tone(rb), hold, 0, L);
-      bell(mb, 0.17 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.06, L);
-      bell(ma, 0.06 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.15, L);
+      B(mb - 2, 0.06 * amp * loud(rb), pan, idB, false, tone(rb), hold, 0, L);
+      B(mb, 0.17 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.06, L);
+      B(ma, 0.06 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.15, L);
     } else if (cue) {
-      bell(ma + 2, 0.06 * amp * loud(ra), -pan * 0.5, idA, false, tone(ra), hold, 0, L);
-      bell(ma, 0.12 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.09, L);
-      bell(mb, 0.07 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.17, L);
+      B(ma + 2, 0.06 * amp * loud(ra), -pan * 0.5, idA, false, tone(ra), hold, 0, L);
+      B(ma, 0.12 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.09, L);
+      B(mb, 0.07 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.17, L);
     } else {
-      bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0, L);
-      bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07, L);
+      B(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0, L);
+      B(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07, L);
     }
   }
 
@@ -367,6 +411,7 @@
     lastCx = sim.metric.cx || 1; lastPcr = sim.metric.pcr || 0;
     renderWord();
     if (!on || !ctx) return;
+    if ((!upperOn() || scoreActive) && wind && wind.m !== null) windOff();
     const t = ctx.currentTime, pad = $('sndPad').checked && !guitar() && !scoreActive;
     if (guitar() && $('sndPad').checked && !scoreActive) {
       // The beat is Cx*: one strum of the formation chord every beatInterval() simulated seconds, from 4 s with no
@@ -474,7 +519,7 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => wind && { m: wind.m, gain: wind.out.gain.value, hz: wind.o1.frequency.value }, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {
