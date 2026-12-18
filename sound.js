@@ -11,14 +11,15 @@
  *    damped, so note lengths are the gaps between passes; loudness is the rider's effort (power ÷ MSO, from the
  *    model's current power); brightness is its exposure to the wind, from its drafting coefficient d (about 0.62
  *    when fully sheltered, 1 in the wind): a sheltered rider sounds soft and dark, an exposed one bright.
- *  - Pitch = the rider's distance behind the front rider, compressed logarithmically and read as degrees of the
- *    current mode, front highest. A compact bunch is a close cluster; a line spreads across octaves; a dropped
- *    group sits in its own low register.
+ *  - Pitch = the rider's place in the line plus open road: a third per place (fields up to 14), one degree per 2.5 m
+ *    of gap, in the current mode, front highest (D6). A tight line is a chord of stacked thirds; a gap breaks the
+ *    stack; a dropped group sits an octave or more below.
  *  - Formation chord: the distinct pitches of all riders, held as a pad (up to 14 voices), refreshed every
  *    simulated second.
- *  - Cx* sets the pad's brightness (filter) and loudness.
- *  - PCR sets the pad's pulse: slow breathing when riders have capacity, a faster throb past the Scratch upper
- *    quantile (0.738), and a low tritone drone that grows as PCR approaches and passes 1.
+ *  - Cx* sets the beat: the formation chord is strummed (guitar) or the pad pulses (bells) every 4 simulated seconds
+ *    with no mixing (Cx* = 1), faster as mixing rises, down to every 0.5 s at Cx* ≥ 3. Cx* also brightens the pad.
+ *  - PCR sets effort and tension: how fast the strings are swept, the pad's pulse depth, and a low tritone (a bass
+ *    note on the guitar above 0.9, a drone with the pad) that grows as PCR approaches and passes 1.
  *  - Phase sets the mode, brightest when compact and relaxed, darkest when stretched and fatigued; a phase change
  *    strikes a low gong.
  */
@@ -51,18 +52,32 @@
   let word = [];                        // recent generators as text
   let tokens = MAX_NOTES_PER_S, lastTok = 0;
   let ctx = null, master, padBus, padFilter, trem, tremDepth, tensionGain, tensionOsc, reverb, wet, voices = [];
-  let liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
+  let beatPhase = 0, liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
 
   // ---------- pitch ----------
   function degreeToMidi(deg) {            // deg 0 = front, larger = further back (lower)
-    const s = mode.s, n = s.length, top = 2 * n;    // front = root + 2 octaves
+    const s = mode.s, n = s.length, top = 3 * n;    // front = root + 3 octaves (D6)
     const d = top - deg, oct = Math.floor(d / n), i = ((d % n) + n) % n;
     return ROOT + 12 * oct + s[i];
   }
-  function riderMidi(r, xFront) {
-    const back = Math.max(0, xFront - r.x);
-    return clamp(degreeToMidi(Math.round(5 * Math.log(1 + back / 2))), 26, 98);
+  // Pitch from the braid itself: each place in the line (front first, in the overtake order) is one step down the
+  // stack, a third (two scale degrees) per place in fields of up to 14, a single degree in bigger ones; each 2.5 m of
+  // open road between a rider and the one ahead (beyond a bike length) adds one more degree, up to an octave per gap.
+  // So a tight line sounds as a chord of stacked thirds, a gap breaks the stack, and a dropped group sits lower.
+  const BIKE_LEN = 1.75, GAP_STEP = 2.5;
+  function degreeMap(byId) {
+    const deg = new Map(), per = order.length <= 14 ? 2 : 1; let d = 0;
+    order.forEach((id, j) => {
+      if (j) {
+        const a = byId.get(order[j - 1]), b = byId.get(id);
+        const gap = a && b ? a.x - b.x - BIKE_LEN : 0;
+        d += per + Math.min(7, Math.floor(Math.max(0, gap) / GAP_STEP));
+      }
+      deg.set(id, d);
+    });
+    return deg;
   }
+  const degMidi = d => clamp(degreeToMidi(d), 33, 96);
 
   // ---------- audio graph ----------
   function makeImpulse(sec) {
@@ -100,7 +115,7 @@
 
   // ---------- classical guitar: Karplus–Strong plucked string with a nylon-string body ----------
   // Range E2–B5 (MIDI 40–83, to the 19th fret); notes outside it are moved by octaves into range.
-  const GUITAR_LO = 40, GUITAR_HI = 83, gtrCache = new Map();
+  const GUITAR_LO = 36, GUITAR_HI = 88, gtrCache = new Map();   // C2–E6: a guitar's range (E2–B5) extended a little each way
   let body = null;
   const inGuitar = m => { while (m < GUITAR_LO) m += 12; while (m > GUITAR_HI) m -= 12; return m; };
   function pluckBuffer(m, soft) {
@@ -156,10 +171,12 @@
     g.connect(p); p.connect(body); src.start(at);
     if (track) active.push({ g, at });
   }
-  function strum(ms, amp, gap) {           // ms: high to low; strummed from the bass string up
+  function strumAt(ms, amp, gap, off) {    // ms: high to low; strummed from the bass string up, starting off s from now
     const notes = [...new Set(ms.map(inGuitar))].sort((x, y) => x - y).slice(0, 6);
-    notes.forEach((m, i) => pluck(m, amp * (i === 0 ? 1.1 : 0.8), -0.3 + 0.6 * i / Math.max(1, notes.length - 1), true, i * gap));
+    notes.forEach((m, i) => pluck(m, amp * (i === 0 ? 1.1 : 0.8), -0.3 + 0.6 * i / Math.max(1, notes.length - 1), true, (off || 0) + i * gap));
   }
+  const strum = (ms, amp, gap) => strumAt(ms, amp, gap, 0);
+  const beatInterval = cx => clamp(4 / Math.pow(2, (cx - 1) * 1.5), 0.5, 4);   // simulated seconds per beat
   const guitar = () => $('sndInstr').value === 'guitar';
 
   function bell(m, amp, pan, id, solo, cutoff, track, when) {
@@ -206,7 +223,7 @@
         if (b.x > a.x + HYST) {
           order[k] = b.id; order[k + 1] = a.id; changed = true;
           const left = b.y > a.y, gen = 'σ' + (k + 1) + (left ? '' : '⁻¹');
-          const mb = riderMidi(b, xFront), ma = riderMidi(a, xFront);
+          const dm = degreeMap(byId), mb = degMidi(dm.get(b.id)), ma = degMidi(dm.get(a.id));
           notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left, e: effort(b), w: exposure(b) });
           word.push(gen); if (word.length > 40) word.shift(); total++;
           if (liveWords) liveWords.push(k + 1, left ? 1 : -1, `${Math.floor(sim.t)} s`);
@@ -253,7 +270,7 @@
         if (guitar()) strum([0, 4, 7, 12, 16, 19].map(i => degreeToMidi(14 - i)), 0.55, 0.028); else gong();
       }
     }
-    const ms = [...new Set(R.map(r => riderMidi(r, xFront)))].sort((a, b) => b - a);
+    const dmap = degreeMap(new Map(R.map(r => [r.id, r]))), ms = [...new Set(R.map(r => degMidi(dmap.get(r.id) ?? 0)))].sort((a, b) => b - a);
     chords.push({ t: sim.t, ms, phase: ph }); if (chords.length > 400) chords.shift();
     notes = notes.filter(n => n.t > sim.t - 40);
     lastCx = sim.metric.cx || 1; lastPcr = sim.metric.pcr || 0;
@@ -261,12 +278,17 @@
     if (!on || !ctx) return;
     const t = ctx.currentTime, pad = $('sndPad').checked && !guitar() && !scoreActive;
     if (guitar() && $('sndPad').checked && !scoreActive) {
-      // arpeggiate the formation chord; the higher the PCR, the faster and more often (calm at low PCR)
-      const pc = clamp(lastPcr, 0, 1.4), every = pc < 0.488 ? 3 : pc < 0.738 ? 2 : 1;
-      if (Math.round(sim.t) % every === 0) {
-        const pickG = ms.length <= 6 ? ms : [0, 1, 2, 3, 4, 5].map(i => ms[Math.round(i * (ms.length - 1) / 5)]);
-        strum(pickG, 0.16 + 0.12 * clamp((lastCx - 1) / 1.6, 0, 1), pc < 0.738 ? 0.16 : 0.07);
-        if (pc > 0.9) pluck(ROOT - 24 + 6 + 12, 0.25, 0, true, 0.02);   // tension: tritone bass note
+      // The beat is Cx*: one strum of the formation chord every beatInterval() simulated seconds, from 4 s with no
+      // mixing (Cx* = 1) down to 0.5 s at Cx* ≥ 3. PCR sets how fast the strings are swept and adds a tritone bass above 0.9.
+      const pc = clamp(lastPcr, 0, 1.4), sweep = pc < 0.488 ? 0.18 : pc < 0.738 ? 0.11 : 0.06;
+      const speed = Math.max(0.25, +((document.getElementById('speed') || {}).value) || 1);   // simulated s per real s
+      beatPhase += 1 / beatInterval(lastCx);
+      const n = Math.floor(beatPhase); beatPhase -= n;
+      const pickG = ms.length <= 6 ? ms : [0, 1, 2, 3, 4, 5].map(i => ms[Math.round(i * (ms.length - 1) / 5)]);
+      for (let j = 0; j < n; j++) {
+        const off = (j / n) / speed;                     // spread this second's strums evenly over it
+        strumAt(pickG, 0.16 + 0.12 * clamp((lastCx - 1) / 1.6, 0, 1), sweep, off);
+        if (pc > 0.9) pluck(ROOT - 12 + 6, 0.25, 0, true, off + 0.02);   // tension: tritone bass note
       }
     }
     // choose up to 14 pitches spread through the chord
@@ -282,7 +304,8 @@
     padBus.gain.setTargetAtTime(0.35 + 0.45 * cxN, t, 0.5);
     // PCR: breathing → throb
     const p = clamp(lastPcr, 0, 1.4);
-    trem._lfo.frequency.setTargetAtTime(p < 0.738 ? 0.15 + 0.6 * p : 0.6 + 14 * (p - 0.738), t, 0.5);
+    const spd = Math.max(0.25, +((document.getElementById('speed') || {}).value) || 1);
+    trem._lfo.frequency.setTargetAtTime(spd / beatInterval(lastCx), t, 0.5);   // the pad pulses on the Cx* beat
     tremDepth.gain.setTargetAtTime(p < 0.488 ? 0.08 : p < 0.738 ? 0.15 : 0.32, t, 0.5);
     tensionGain.gain.setTargetAtTime(pad ? 0.07 * clamp((p - 0.738) / 0.3, 0, 1) : 0, t, 0.6);
   }
@@ -297,7 +320,7 @@
   function renderWord() {
     const el = $('sndWord');
     el.textContent = word.length ? word.slice(-28).join(' ') : 'Waiting for the first overtake…';
-    $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → brightness · PCR ${lastPcr.toFixed(2)} → pulse`;
+    $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → beat every ${beatInterval(lastCx).toFixed(1)} s · PCR ${lastPcr.toFixed(2)} → sweep and tension`;
   }
 
   function drawScore() {
