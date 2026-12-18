@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peloton Phase Lab with sound</title>
 <meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
-<link rel="stylesheet" href="style.css?v=20261218d">
+<link rel="stylesheet" href="style.css?v=20261218e">
 </head>
 <body>
 <header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB</a><h1>One group, shifting dynamics through speed</h1></div><p class="deck">A peloton holds together through shared shelter. Raise the pace and riders lose the spare capacity to move up, so the group lines out; raise it further and the weakest cannot hold a wheel, and anyone stuck behind them goes too.</p><a href="#method">About the model</a></header>
@@ -145,7 +145,8 @@
       <label class="slider">Volume <input id="sndVol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
       <label class="slider">Instrument <select id="sndInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells and pad</option></select></label>
       <label class="check"><input type="checkbox" id="sndCross" checked> Crossings (plucked notes)</label>
-      <label class="check"><input type="checkbox" id="sndPad" checked> Formation chord and PCR pulse</label>
+      <label class="check"><input type="checkbox" id="sndPad" checked> Formation chord on the Cx* beat</label>
+      <label class="check"><input type="checkbox" id="sndDrum" checked> Drum beat from PCR</label>
       <label class="check"><input type="checkbox" id="sndGong" checked> Chord or gong on phase change</label>
       <span class="sndgroup">Rhythm and dynamics</span>
       <label class="slider">Note length <select id="sndLen"><option value="gap" selected>Gap to the next overtake</option><option value="even">Even and short (silence between passes)</option><option value="ring">Let each note ring</option></select></label>
@@ -172,6 +173,7 @@
     <p><b>Crossings are notes.</b> Riders are kept in longitudinal order, front first. An overtake is an exchange of neighbouring places, a braid generator: σ<sub>k</sub> when the passer goes by on the passed rider's left (the upper side of the road view), σ<sub>k</sub><sup>−1</sup> on its right, where k is the slot counted from the front. A pass counts once the passer is 0.3 m ahead, so riders level with each other do not flicker. Each crossing rings a bell at the passer's pitch, with a softer echo from the rider passed; σ<sub>k</sub> sounds from the left, σ<sub>k</sub><sup>−1</sup> from the right. In the score, circles are left-hand passes and squares right-hand passes, coloured by rider. At playback above 1×, bells are capped at 16 per real second; the braid word records every crossing.</p>
     <p><b>Shape is harmony.</b> A rider's pitch is its place in the line plus the open road ahead of it, in the current mode, with the front rider highest (D6). Each place is a third lower (two scale degrees; one degree in fields of more than 14), so a tight line sounds as a chord of stacked thirds spread over about three octaves for 12 riders. Each 2.5 m of open road between a rider and the one ahead (beyond a bike length) adds one more degree, up to an octave per gap, so a gap breaks the stack and a dropped group sits an octave or more below. An overtake at place k always sounds the notes of places k and k + 1, the same places its letter names in the braid word. The chord is refreshed every simulated second.</p>
     <p><b>Cx* is the beat; PCR is effort and tension.</b> The formation chord is strummed (or, with bells, the pad pulses) on a beat set by the current Cx*: every 4 simulated seconds when the order is not mixing (Cx* = 1), twice as often for every two-thirds rise in Cx*, down to every half second at Cx* ≥ 3. So a static bunch plays slowly and a churning one quickly. Cx* also brightens the pad. PCR sets how hard the strum is: below 0.488 the strings are swept slowly, faster between the Scratch quantiles, a quick rasgueado above 0.738, with a low tritone bass note above PCR 0.9 (with bells, a drone that grows as PCR nears and passes 1, and a deeper pulse).</p>
+    <p><b>Drum beat from PCR.</b> A synthesised kick, snare and hi-hat keep time like a heart rate under effort: the tempo is 60 + 120 × PCR beats per minute (about 115 at PCR 0.46, 150 at 0.74, 180 at 1), in real time rather than scaled by playback speed. The pattern gets busier at the paper's thresholds: below PCR 0.488 a kick on 1 and 3 with quarter-note hi-hat; between the Scratch quantiles a snare on 2 and 4 and eighth-note hats; above 0.738 a kick on every beat and sixteenth hats; above PCR 1, beyond what riders can sustain, a crash cymbal on each bar.</p>
     <p><b>Phase is mode.</b> Collective acceleration Lydian, compact-static Ionian, compact-convective low output Mixolydian, high output Dorian, collective deceleration Aeolian, stretched Phrygian, stretched-fatigued Locrian, decoupled whole tone. Each change of phase strikes a low gong and appears in the braid word as ‖ and the phase label. A rotating paceline is a periodic braid and you hear it as a repeating figure; convective mixing never quite repeats.</p>
   </details>
 </section>
@@ -296,13 +298,13 @@
 </section>
 </main>
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
-<script src="model.js?v=20261218d"></script>
-<script src="app.js?v=20261218d"></script>
-<script src="words.js?v=20261218d"></script>
-<script src="braidwords.js?v=20261218d"></script>
-<script src="sound.js?v=20261218d"></script>
-<script src="scores/samples.js?v=20261218d"></script>
-<script src="scores/orchestra/index.js?v=20261218d"></script>
-<script src="score.js?v=20261218d"></script>
+<script src="model.js?v=20261218e"></script>
+<script src="app.js?v=20261218e"></script>
+<script src="words.js?v=20261218e"></script>
+<script src="braidwords.js?v=20261218e"></script>
+<script src="sound.js?v=20261218e"></script>
+<script src="scores/samples.js?v=20261218e"></script>
+<script src="scores/orchestra/index.js?v=20261218e"></script>
+<script src="score.js?v=20261218e"></script>
 </body>
 </html>

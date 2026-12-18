@@ -16,6 +16,10 @@
  *    attack, a bridge, moving up); otherwise it is deceleration-driven (a leader swinging off, a rider fading). An
  *    accelerating pass rises into a firm pluck from the passer; a decelerating one falls into a soft pluck from the
  *    rider dropping back. The panel shows the share of each over the last 60 simulated seconds.
+ *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
+ *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
+ *    quantiles snare on 2 and 4 and eighth-note hats; above 0.738 kick on every beat and sixteenth hats; above PCR 1
+ *    a crash cymbal on each bar.
  *  - Pitch = the rider's place in the line plus open road: a third per place (fields up to 14), one degree per 2.5 m
  *    of gap, in the current mode, front highest (D6). A tight line is a chord of stacked thirds; a gap breaks the
  *    stack; a dropped group sits an octave or more below.
@@ -200,6 +204,55 @@
     else g.connect(p);
     p.connect(master); p.connect(reverb);
   }
+  // ---------- drum kit (synthesised) and its PCR beat ----------
+  let noiseBuf = null, drumNext = 0, drumStep = 0, drumTimer = null;
+  function noise() {
+    if (noiseBuf) return noiseBuf;
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return noiseBuf;
+  }
+  function kick(at, amp) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(140, at); o.frequency.exponentialRampToValueAtTime(42, at + 0.12);
+    g.gain.setValueAtTime(amp, at); g.gain.exponentialRampToValueAtTime(0.001, at + 0.32);
+    o.connect(g); g.connect(master); o.start(at); o.stop(at + 0.35);
+  }
+  function snare(at, amp) {
+    const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    n.buffer = noise(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
+    g.gain.setValueAtTime(amp, at); g.gain.exponentialRampToValueAtTime(0.001, at + 0.18);
+    n.connect(f); f.connect(g); g.connect(master); g.connect(reverb); n.start(at, Math.random() * 0.5); n.stop(at + 0.2);
+    const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = 190;
+    og.gain.setValueAtTime(amp * 0.5, at); og.gain.exponentialRampToValueAtTime(0.001, at + 0.08);
+    o.connect(og); og.connect(master); o.start(at); o.stop(at + 0.1);
+  }
+  function hat(at, amp, len) {
+    const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    n.buffer = noise(); f.type = 'highpass'; f.frequency.value = 7000;
+    g.gain.setValueAtTime(amp, at); g.gain.exponentialRampToValueAtTime(0.001, at + (len || 0.04));
+    n.connect(f); f.connect(g); g.connect(master); n.start(at, Math.random() * 0.5); n.stop(at + (len || 0.04) + 0.02);
+  }
+  // patterns over one bar of 16 sixteenths: k kick, s snare, h hat
+  const DRUM = {
+    easy:  { k: [0, 8], s: [], h: [0, 4, 8, 12] },
+    mid:   { k: [0, 8], s: [4, 12], h: [0, 2, 4, 6, 8, 10, 12, 14] },
+    hard:  { k: [0, 4, 8, 12], s: [4, 12], h: [...Array(16).keys()] },
+  };
+  const drumBpm = pcr => clamp(60 + 120 * pcr, 60, 200);
+  function drumTick() {
+    if (!on || !ctx || scoreActive || !$('sndDrum').checked || ctx.state !== 'running') { if (ctx) drumNext = ctx.currentTime + 0.05; return; }
+    const p = clamp(lastPcr, 0, 1.4), band = p < 0.488 ? DRUM.easy : p < 0.738 ? DRUM.mid : DRUM.hard;
+    const sixteenth = 60 / drumBpm(p) / 4, vol = 0.5;
+    if (drumNext < ctx.currentTime) drumNext = ctx.currentTime + 0.05;
+    while (drumNext < ctx.currentTime + 0.12) {
+      const i = drumStep % 16, at = drumNext;
+      if (band.k.includes(i)) kick(at, vol * (i === 0 ? 1 : 0.8));
+      if (band.s.includes(i)) snare(at, vol * 0.55);
+      if (band.h.includes(i)) hat(at, vol * (i % 4 === 0 ? 0.22 : 0.13));
+      if (p > 1 && i === 0) hat(at, vol * 0.35, 0.9);           // crash: beyond what riders can sustain
+      drumNext += sixteenth; drumStep++;
+    }
+  }
   function gong() {
     const t = ctx.currentTime + 0.02, g = ctx.createGain();
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.22, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0008, t + 5);
@@ -360,7 +413,7 @@
     el.textContent = word.length ? word.slice(-28).join(' ') : 'Waiting for the first overtake…';
     const nAcc = causes.filter(c => c.acc).length, nC = causes.length;
     $('sndCauseShare').textContent = nC ? `last 60 s: ${Math.round(100 * nAcc / nC)} % accelerating ▲, ${Math.round(100 * (nC - nAcc) / nC)} % decelerating ▼ (${nC} passes)` : 'no passes in the last 60 s';
-    $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → beat every ${beatInterval(lastCx).toFixed(1)} s · PCR ${lastPcr.toFixed(2)} → sweep and tension`;
+    $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → strum every ${beatInterval(lastCx).toFixed(1)} s · PCR ${lastPcr.toFixed(2)} → drums at ${Math.round(drumBpm(clamp(lastPcr, 0, 1.4)))} bpm (${lastPcr < 0.488 ? 'easy' : lastPcr < 0.738 ? 'steady' : lastPcr <= 1 ? 'driving' : 'driving, crash'})`;
   }
 
   function drawScore() {
@@ -405,6 +458,7 @@
     on = !on;
     if (on) { ctx.resume(); master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.1); }
     else master.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+    if (on && !drumTimer) drumTimer = setInterval(drumTick, 25);
     $('sndToggle').textContent = on ? 'Mute' : 'Turn sound on';
     $('sndToggle').classList.toggle('secondary', on);
   }
