@@ -20,6 +20,8 @@
  *    roughly passes among the first four places) are taken by a held wind voice instead of the plucked instrument.
  *    It sounds continuously, moving with a short glide to each new top-octave crossing and holding that note until
  *    the next, so it traces the head of the race; its volume follows the effort of the rider who set the note.
+ *  - Lower voice (optional, piccolo or whistle): the same for crossing notes below D5, the rest of the bunch; the
+ *    piccolo sounds an octave up, the whistle at written pitch moved up an octave below D4 (a low whistle's range).
  *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
  *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
  *    quantiles snare on 2 and 4 and eighth-note hats; above 0.738 kick on every beat and sixteenth hats; above PCR 1
@@ -210,26 +212,28 @@
   }
   // ---------- held upper voice: piccolo or whistle ----------
   const UPPER = ROOT + 24;      // D5: the top octave of the crossing notes
-  let wind = null;
-  function windVoice() {
-    if (wind) return wind;
+  const LOW_WHISTLE = ROOT + 12;  // D4: lowest note of the lower whistle (a low whistle's range)
+  const winds = {};               // 'hi' (top octave) and 'lo' (below it)
+  function windVoice(which) {
+    if (winds[which]) return winds[which];
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
     const nz = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), gn = ctx.createGain();
     const vib = ctx.createOscillator(), vibG = ctx.createGain(), out = ctx.createGain(), p = ctx.createStereoPanner();
     o1.type = 'sine'; o2.type = 'triangle'; g2.gain.value = 0.18;
     nz.buffer = noise(); nz.loop = true; bp.type = 'bandpass'; bp.Q.value = 9; gn.gain.value = 0.05;
-    vib.frequency.value = 5.6; vibG.gain.value = 0; vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
+    vib.frequency.value = which === 'hi' ? 5.6 : 5.1; vibG.gain.value = 0;       // slightly different vibrato rates
+    vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
     o1.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
-    out.gain.value = 0; p.pan.value = 0.15; out.connect(p); p.connect(master); p.connect(reverb);
+    out.gain.value = 0; p.pan.value = which === 'hi' ? 0.35 : -0.35; out.connect(p); p.connect(master); p.connect(reverb);
     [o1, o2, nz, vib].forEach(n => n.start());
-    wind = { o1, o2, g2, bp, gn, vibG, out, m: null };
-    return wind;
+    return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, m: null });
   }
-  function windNote(m, amp) {           // glide to m and hold it
-    const kind = $('sndUpper').value, w = windVoice(), t = ctx.currentTime;
-    const f = mtof(kind === 'piccolo' ? m + 12 : m);
-    w.o1.frequency.setTargetAtTime(f, t, w.m === null ? 0.001 : 0.035);
-    w.o2.frequency.setTargetAtTime(2 * f, t, w.m === null ? 0.001 : 0.035);
+  function windNote(which, m, amp) {    // glide to m and hold it
+    const kind = $(which === 'hi' ? 'sndUpper' : 'sndLower').value, w = windVoice(which), t = ctx.currentTime;
+    let sm = kind === 'piccolo' ? m + 12 : m;                                  // piccolo sounds an octave up
+    if (which === 'lo' && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
+    const f = mtof(sm), glide = w.m === null ? 0.001 : 0.035;
+    w.o1.frequency.setTargetAtTime(f, t, glide); w.o2.frequency.setTargetAtTime(2 * f, t, glide);
     w.bp.frequency.setTargetAtTime(f, t, 0.035);
     w.g2.gain.setTargetAtTime(kind === 'piccolo' ? 0.2 : 0.04, t, 0.1);       // piccolo brighter, whistle purer
     w.gn.gain.setTargetAtTime(kind === 'piccolo' ? 0.04 : 0.11, t, 0.1);      // whistle breathier
@@ -237,7 +241,8 @@
     w.out.gain.setTargetAtTime(amp, t, w.m === null ? 0.08 : 0.05);
     w.m = m;
   }
-  function windOff() { if (wind) { wind.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); wind.m = null; } }
+  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
+  const lowerOn = () => $('sndLower').value !== 'off';
   const upperOn = () => $('sndUpper').value !== 'off';
 
   // ---------- drum kit (synthesised) and its PCR beat ----------
@@ -355,13 +360,14 @@
     const tone = r => useDraft ? 700 * Math.pow(10, 1.05 * exposure(r)) : 0;        // ~700 Hz sheltered .. ~7.8 kHz exposed
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
     // with an upper voice, notes in the top octave go to the held piccolo or whistle instead
-    const up = upperOn() && !scoreActive;
-    const P = (m, ...a) => (up && m >= UPPER) ? null : pluck(m, ...a);
-    const B = (m, ...a) => (up && m >= UPPER) ? null : bell(m, ...a);
-    if (up) {
-      const top = Math.max(mb, ma), who = mb >= ma ? rb : ra;
-      if (top >= UPPER) windNote(top, 0.06 + 0.14 * (useEffort ? effort(who) : 0.5));
-    }
+    const up = upperOn() && !scoreActive, low = lowerOn() && !scoreActive;
+    const taken = m => (up && m >= UPPER) || (low && m < UPPER);
+    const P = (m, ...a) => taken(m) ? null : pluck(m, ...a);
+    const B = (m, ...a) => taken(m) ? null : bell(m, ...a);
+    const vol = r => 0.06 + 0.14 * (useEffort ? effort(r) : 0.5);
+    // the top-octave note goes to the upper voice; the passer's note below it (else the passed rider's) to the lower
+    if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, vol(mb >= ma ? rb : ra)); }
+    if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, 0.85 * vol(m === mb ? rb : ra)); }
     const cue = $('sndCause').checked;
     if (guitar()) {
       if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
@@ -411,7 +417,8 @@
     lastCx = sim.metric.cx || 1; lastPcr = sim.metric.pcr || 0;
     renderWord();
     if (!on || !ctx) return;
-    if ((!upperOn() || scoreActive) && wind && wind.m !== null) windOff();
+    if (!upperOn() || scoreActive) windOff('hi');
+    if (!lowerOn() || scoreActive) windOff('lo');
     const t = ctx.currentTime, pad = $('sndPad').checked && !guitar() && !scoreActive;
     if (guitar() && $('sndPad').checked && !scoreActive) {
       // The beat is Cx*: one strum of the formation chord every beatInterval() simulated seconds, from 4 s with no
@@ -519,13 +526,18 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => wind && { m: wind.m, gain: wind.out.gain.value, hz: wind.o1.frequency.value }, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => Object.fromEntries(Object.entries(winds).map(([k, w]) => [k, { m: w.m, gain: +w.out.gain.value.toFixed(3), hz: Math.round(w.o1.frequency.value) }])), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {
     if (inited) return; inited = true;
     if (window.BraidWords) { liveWords = window.BraidWords.finder({ letters: 'sndLetters', list: 'sndWordList', count: 'sndWordCount', signs: 'sndCase' }); liveWords.reset(); }
     $('sndToggle').onclick = toggle;
+    // changing a wind voice's instrument retunes the note it is holding at once
+    [['sndUpper', 'hi'], ['sndLower', 'lo']].forEach(([id, which]) => { $(id).onchange = () => {
+      const w = winds[which]; if (!ctx || !w || w.m === null) return;
+      if ($(id).value === 'off') windOff(which); else windNote(which, w.m, w.out.gain.value || 0.1);
+    }; });
     $('sndVol').oninput = () => { if (ctx && on) master.gain.setTargetAtTime(+$('sndVol').value, ctx.currentTime, 0.05); };
     $('sndPad').onchange = () => { if (!$('sndPad').checked && ctx) voices.forEach(v => v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2)); };
     if (window.PelotonLab && window.PelotonLab.sim()) reset(window.PelotonLab.sim());
