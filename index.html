@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peloton Phase Lab with sound</title>
 <meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
-<link rel="stylesheet" href="style.css?v=20261217d">
+<link rel="stylesheet" href="style.css?v=20261218a">
 </head>
 <body>
 <header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB</a><h1>One group, shifting dynamics through speed</h1></div><p class="deck">A peloton holds together through shared shelter. Raise the pace and riders lose the spare capacity to move up, so the group lines out; raise it further and the weakest cannot hold a wheel, and anyone stuck behind them goes too.</p><a href="#method">About the model</a></header>
@@ -147,6 +147,10 @@
       <label class="check"><input type="checkbox" id="sndCross" checked> Crossings (plucked notes)</label>
       <label class="check"><input type="checkbox" id="sndPad" checked> Formation chord and PCR pulse</label>
       <label class="check"><input type="checkbox" id="sndGong" checked> Chord or gong on phase change</label>
+      <span class="sndgroup">Rhythm and dynamics</span>
+      <label class="check"><input type="checkbox" id="sndDamp" checked> Note length = gap to the next overtake</label>
+      <label class="check"><input type="checkbox" id="sndEffort" checked> Loudness = rider’s effort (power ÷ MSO)</label>
+      <label class="check"><input type="checkbox" id="sndDraft" checked> Brightness = exposure to the wind</label>
       <label class="slider">Feature a rider <select id="sndSolo"><option value="-1">Everyone equally</option></select></label>
       <p class="sndnow">Mode: <b id="sndMode">Ionian (major)</b><br><span id="sndReadout"></span></p>
     </div>
@@ -161,6 +165,7 @@
   </div>
   <details><summary>How the peloton becomes music</summary>
     <p><b>Instrument.</b> The classical guitar is synthesised in the browser as a plucked string (the Karplus–Strong method) with a nylon-string tone and the resonances of a guitar body, over the range E2–B5; notes outside it move by octaves into range. The passer's note is a firm pluck and the passed rider answers softly. The formation chord is arpeggiated across up to six strings: every 3 s below PCR 0.488, every 2 s between the Scratch quantiles, every second and faster above 0.738, with a tritone bass note above PCR 0.9. A phase change is strummed as the new mode's tonic chord. Choose Bells and pad for the original sound.</p>
+    <p><b>Rhythm and dynamics.</b> Each overtake sounds at the moment it happens, so the peloton plays its own rhythm: bursts while it mixes, silence while it rides in line. Each note rings until the next overtake anywhere in the bunch and is then damped, as a guitarist stops a string, so the length of every note is the gap between passes (passes in the same instant ring together). Loudness follows the rider's effort, its current power divided by its MSO, so a rider fighting the wind or closing a gap plays loud and a rider sitting in plays quietly. Brightness follows its exposure to the wind, from the drafting coefficient (about 0.62 fully sheltered, 1 in the wind): a sheltered rider sounds soft and dark, an exposed one bright and hard. In the score, larger notes mean more effort and fainter ones more shelter.</p>
     <p><b>Crossings are notes.</b> Riders are kept in longitudinal order, front first. An overtake is an exchange of neighbouring places, a braid generator: σ<sub>k</sub> when the passer goes by on the passed rider's left (the upper side of the road view), σ<sub>k</sub><sup>−1</sup> on its right, where k is the slot counted from the front. A pass counts once the passer is 0.3 m ahead, so riders level with each other do not flicker. Each crossing rings a bell at the passer's pitch, with a softer echo from the rider passed; σ<sub>k</sub> sounds from the left, σ<sub>k</sub><sup>−1</sup> from the right. In the score, circles are left-hand passes and squares right-hand passes, coloured by rider. At playback above 1×, bells are capped at 16 per real second; the braid word records every crossing.</p>
     <p><b>Shape is harmony.</b> A rider's pitch falls with its distance behind the front rider (compressed logarithmically, in degrees of the current mode), so the formation is a chord: a compact bunch is a close cluster, a line spreads across octaves, and a dropped group sits in a register of its own. The chord is refreshed every simulated second.</p>
     <p><b>Cx* is brightness and PCR is pulse.</b> The more the order is mixing, the brighter and louder the chord. Below PCR 0.488 the chord breathes slowly; between the Scratch quantiles it pulses; above 0.738 it throbs faster and a low tritone drone grows as PCR nears and passes 1.</p>
@@ -288,13 +293,13 @@
 </section>
 </main>
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
-<script src="model.js?v=20261217d"></script>
-<script src="app.js?v=20261217d"></script>
-<script src="words.js?v=20261217d"></script>
-<script src="braidwords.js?v=20261217d"></script>
-<script src="sound.js?v=20261217d"></script>
-<script src="scores/samples.js?v=20261217d"></script>
-<script src="scores/orchestra/index.js?v=20261217d"></script>
-<script src="score.js?v=20261217d"></script>
+<script src="model.js?v=20261218a"></script>
+<script src="app.js?v=20261218a"></script>
+<script src="words.js?v=20261218a"></script>
+<script src="braidwords.js?v=20261218a"></script>
+<script src="sound.js?v=20261218a"></script>
+<script src="scores/samples.js?v=20261218a"></script>
+<script src="scores/orchestra/index.js?v=20261218a"></script>
+<script src="score.js?v=20261218a"></script>
 </body>
 </html>

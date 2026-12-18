@@ -7,6 +7,10 @@
  *    not flicker. Each overtake is an adjacent transposition at slot k: generator σk if the passer goes by on the
  *    passed rider's left (greater lateral y), σk⁻¹ on its right. Each crossing rings a bell: the passer at its own
  *    pitch, the passed rider a softer echo. σk sounds from the left, σk⁻¹ from the right.
+ *  - Rhythm (each can be switched off): a note rings until the next overtake anywhere in the bunch and is then
+ *    damped, so note lengths are the gaps between passes; loudness is the rider's effort (power ÷ MSO, from the
+ *    model's current power); brightness is its exposure to the wind, from its drafting coefficient d (about 0.62
+ *    when fully sheltered, 1 in the wind): a sheltered rider sounds soft and dark, an exposed one bright.
  *  - Pitch = the rider's distance behind the front rider, compressed logarithmically and read as degrees of the
  *    current mode, front highest. A compact bunch is a close cluster; a line spreads across octaves; a dropped
  *    group sits in its own low register.
@@ -134,11 +138,23 @@
     a.connect(t); t.connect(lp); lp.connect(g); g.connect(master); g.connect(reverb);
     return a;
   }
-  function pluck(m, amp, pan, soft, when) {
+  const active = [];          // notes that may be damped by the next overtake: {g, at}
+  function damp(now) {
+    for (let i = active.length - 1; i >= 0; i--) {
+      const n = active[i];
+      if (n.at < now - 0.03) { n.g.gain.cancelScheduledValues(now); n.g.gain.setTargetAtTime(0, now, 0.035); active.splice(i, 1); }
+    }
+    while (active.length > 64) active.shift();
+  }
+  function pluck(m, amp, pan, soft, when, cutoff, track) {
     if (!body) body = makeBody();
+    const at = ctx.currentTime + 0.01 + (when || 0);
     const src = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
-    src.buffer = pluckBuffer(inGuitar(m), soft); g.gain.value = amp; p.pan.value = pan;
-    src.connect(g); g.connect(p); p.connect(body); src.start(ctx.currentTime + 0.01 + (when || 0));
+    src.buffer = pluckBuffer(inGuitar(m), soft); g.gain.setValueAtTime(amp, at); p.pan.value = pan;
+    if (cutoff) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = 0.6; src.connect(lp); lp.connect(g); }
+    else src.connect(g);
+    g.connect(p); p.connect(body); src.start(at);
+    if (track) active.push({ g, at });
   }
   function strum(ms, amp, gap) {           // ms: high to low; strummed from the bass string up
     const notes = [...new Set(ms.map(inGuitar))].sort((x, y) => x - y).slice(0, 6);
@@ -146,16 +162,19 @@
   }
   const guitar = () => $('sndInstr').value === 'guitar';
 
-  function bell(m, amp, pan, id, solo) {
-    const t = ctx.currentTime + 0.01, f = mtof(m), dur = solo ? 1.8 : 1.2;
+  function bell(m, amp, pan, id, solo, cutoff, track, when) {
+    const t = ctx.currentTime + 0.01 + (when || 0), f = mtof(m), dur = track ? 4 : solo ? 1.8 : 1.2;
     const g = ctx.createGain(), p = ctx.createStereoPanner(); p.pan.value = pan;
+    if (track) active.push({ g, at: t });
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     // slight per-rider timbre: the upper partials shift with rider id
     [[1, 1], [2.0 + 0.004 * (id % 13), 0.38], [3.0 + 0.011 * (id % 13), 0.18], [solo ? 4.16 : 5.4, 0.08]].forEach(([q, a]) => {
       const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = f * q; og.gain.value = a;
       o.connect(og); og.connect(g); o.start(t); o.stop(t + dur + 0.05);
     });
-    g.connect(p); p.connect(master); p.connect(reverb);
+    if (cutoff) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff; g.connect(lp); lp.connect(p); }
+    else g.connect(p);
+    p.connect(master); p.connect(reverb);
   }
   function gong() {
     const t = ctx.currentTime + 0.02, g = ctx.createGain();
@@ -188,16 +207,18 @@
           order[k] = b.id; order[k + 1] = a.id; changed = true;
           const left = b.y > a.y, gen = 'σ' + (k + 1) + (left ? '' : '⁻¹');
           const mb = riderMidi(b, xFront), ma = riderMidi(a, xFront);
-          notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left });
+          notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left, e: effort(b), w: exposure(b) });
           word.push(gen); if (word.length > 40) word.shift(); total++;
           if (liveWords) liveWords.push(k + 1, left ? 1 : -1, `${Math.floor(sim.t)} s`);
-          crossingSound(mb, ma, left, b.id, a.id, k);
+          crossingSound(mb, ma, left, b.id, a.id, k, b, a);
         }
       }
     }
   }
 
-  function crossingSound(mb, ma, left, idB, idA, k) {
+  const effort = r => clamp((r.P || 0) / (r.mso || 1), 0, 1.3) / 1.3;               // 0..1
+  const exposure = r => clamp(((r.d === undefined ? 1 : r.d) - 0.62) / 0.38, 0, 1); // 0 sheltered .. 1 in the wind
+  function crossingSound(mb, ma, left, idB, idA, k, rb, ra) {
     if (!on || !ctx || !$('sndCross').checked || scoreActive) return;
     const now = ctx.currentTime;
     tokens = Math.min(MAX_NOTES_PER_S, tokens + (now - lastTok) * MAX_NOTES_PER_S); lastTok = now;
@@ -206,13 +227,17 @@
     const dim = solo >= 0 && !isSolo ? 0.25 : 1;
     const pan = (left ? -0.65 : 0.65);
     const amp = dim * (isSolo ? 1.8 : 1);
-    if (guitar()) {   // passer: a firm finger pluck; passed rider: a softer, darker answer
-      pluck(mb, 0.5 * amp, pan * 0.8, false, 0);
-      pluck(ma, 0.22 * amp, -pan * 0.4, true, 0.09);
+    const useEffort = $('sndEffort').checked, useDraft = $('sndDraft').checked, hold = $('sndDamp').checked;
+    const loud = r => useEffort ? 0.25 + 1.15 * effort(r) : 1;                     // effort sets loudness
+    const tone = r => useDraft ? 700 * Math.pow(10, 1.05 * exposure(r)) : 0;        // ~700 Hz sheltered .. ~7.8 kHz exposed
+    if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
+    if (guitar()) {   // passer: a firm finger pluck; passed rider: a softer answer
+      pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
+      pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
       return;
     }
-    bell(mb, 0.16 * amp, pan, idB, isSolo && idB === solo);
-    setTimeout(() => { if (on) bell(ma, 0.07 * amp, -pan * 0.5, idA, isSolo && idA === solo); }, 70);
+    bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold);
+    bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07);
   }
 
   function sample(sim, phaseRow) {
@@ -296,8 +321,9 @@
       const vis = notes.filter(n => n.t >= t0);
       vis.forEach(n => {
         const x = X(n.t), y = Y(n.m);
-        g.fillStyle = riderColor(n.id); g.strokeStyle = '#12343d'; g.lineWidth = 0.6;
-        g.beginPath(); if (n.left) g.arc(x, y, 4, 0, 7); else g.rect(x - 3.5, y - 3.5, 7, 7); g.fill(); g.stroke();
+        const rad = 2.5 + 4 * (n.e === undefined ? 0.4 : n.e);
+        g.fillStyle = riderColor(n.id); g.strokeStyle = '#12343d'; g.lineWidth = 0.6; g.globalAlpha = 0.35 + 0.65 * (n.w === undefined ? 1 : n.w);
+        g.beginPath(); if (n.left) g.arc(x, y, rad, 0, 7); else g.rect(x - rad, y - rad, 2 * rad, 2 * rad); g.fill(); g.globalAlpha = 1; g.stroke();
         if (vis.length < 70) { g.fillStyle = '#12343d'; g.fillText(n.g, x + 5, y - 4); }
       });
       g.fillStyle = '#536d71'; g.fillText(`${Math.max(0, Math.floor(t0))} s`, left, h - 2); g.fillText(`${Math.floor(t1)} s`, right - 30, h - 2);
@@ -326,7 +352,7 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {
