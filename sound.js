@@ -11,6 +11,11 @@
  *    damped, so note lengths are the gaps between passes; loudness is the rider's effort (power ÷ MSO, from the
  *    model's current power); brightness is its exposure to the wind, from its drafting coefficient d (about 0.62
  *    when fully sheltered, 1 in the wind): a sheltered rider sounds soft and dark, an exposed one bright.
+ *  - Cause of each pass: at the overtake, each rider's speed is compared with the mean speed of its group. If the
+ *    passer is faster than the group by more than the passed rider is slower, the pass is acceleration-driven (an
+ *    attack, a bridge, moving up); otherwise it is deceleration-driven (a leader swinging off, a rider fading). An
+ *    accelerating pass rises into a firm pluck from the passer; a decelerating one falls into a soft pluck from the
+ *    rider dropping back. The panel shows the share of each over the last 60 simulated seconds.
  *  - Pitch = the rider's place in the line plus open road: a third per place (fields up to 14), one degree per 2.5 m
  *    of gap, in the current mode, front highest (D6). A tight line is a chord of stacked thirds; a gap breaks the
  *    stack; a dropped group sits an octave or more below.
@@ -52,7 +57,7 @@
   let word = [];                        // recent generators as text
   let tokens = MAX_NOTES_PER_S, lastTok = 0;
   let ctx = null, master, padBus, padFilter, trem, tremDepth, tensionGain, tensionOsc, reverb, wet, voices = [];
-  let beatPhase = 0, liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
+  let causes = [], beatPhase = 0, liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
 
   // ---------- pitch ----------
   function degreeToMidi(deg) {            // deg 0 = front, larger = further back (lower)
@@ -206,7 +211,7 @@
   // ---------- hooks called by app.js ----------
   function reset(sim) {
     order = [...sim.riders].sort((p, q) => q.x - p.x).map(r => r.id);
-    notes = []; chords = []; word = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
+    notes = []; chords = []; word = []; causes = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
     fillSolo(sim); renderWord(); $('sndMode').textContent = mode.name;
     if (liveWords) liveWords.reset();
   }
@@ -224,18 +229,27 @@
           order[k] = b.id; order[k + 1] = a.id; changed = true;
           const left = b.y > a.y, gen = 'σ' + (k + 1) + (left ? '' : '⁻¹');
           const dm = degreeMap(byId), mb = degMidi(dm.get(b.id)), ma = degMidi(dm.get(a.id));
-          notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left, e: effort(b), w: exposure(b) });
+          const cause = passCause(b, a, R);
+          notes.push({ t: sim.t, m: mb, id: b.id, g: gen, left, e: effort(b), w: exposure(b), acc: cause.acc });
+          causes.push({ t: sim.t, acc: cause.acc }); while (causes.length && causes[0].t < sim.t - 60) causes.shift();
           word.push(gen); if (word.length > 40) word.shift(); total++;
           if (liveWords) liveWords.push(k + 1, left ? 1 : -1, `${Math.floor(sim.t)} s`);
-          crossingSound(mb, ma, left, b.id, a.id, k, b, a);
+          crossingSound(mb, ma, left, b.id, a.id, k, b, a, cause.acc);
         }
       }
     }
   }
 
+  // Acceleration- or deceleration-driven: compare each rider with the mean speed of the passer's group
+  function passCause(b, a, R) {
+    const mates = R.filter(r => r.group === b.group); const pool = mates.length > 1 ? mates : R;
+    const vm = pool.reduce((s, r) => s + r.v, 0) / pool.length;
+    const surge = b.v - vm, fade = vm - a.v;              // passer above the group's speed, passed rider below it
+    return { acc: surge >= fade, surge, fade };
+  }
   const effort = r => clamp((r.P || 0) / (r.mso || 1), 0, 1.3) / 1.3;               // 0..1
   const exposure = r => clamp(((r.d === undefined ? 1 : r.d) - 0.62) / 0.38, 0, 1); // 0 sheltered .. 1 in the wind
-  function crossingSound(mb, ma, left, idB, idA, k, rb, ra) {
+  function crossingSound(mb, ma, left, idB, idA, k, rb, ra, acc) {
     if (!on || !ctx || !$('sndCross').checked || scoreActive) return;
     const now = ctx.currentTime;
     tokens = Math.min(MAX_NOTES_PER_S, tokens + (now - lastTok) * MAX_NOTES_PER_S); lastTok = now;
@@ -248,13 +262,34 @@
     const loud = r => useEffort ? 0.25 + 1.15 * effort(r) : 1;                     // effort sets loudness
     const tone = r => useDraft ? 700 * Math.pow(10, 1.05 * exposure(r)) : 0;        // ~700 Hz sheltered .. ~7.8 kHz exposed
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
-    if (guitar()) {   // passer: a firm finger pluck; passed rider: a softer answer
-      pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
-      pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
+    const cue = $('sndCause').checked;
+    if (guitar()) {
+      if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
+        pluck(mb - 2, 0.2 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
+        pluck(mb, 0.55 * amp * loud(rb), pan * 0.8, false, 0.06, tone(rb), hold);
+        pluck(ma, 0.18 * amp * loud(ra), -pan * 0.4, true, 0.15, tone(ra), hold);
+      } else if (cue) {            // deceleration: the rider dropping back leads, falling softly into its new note
+        pluck(ma + 2, 0.22 * amp * loud(ra), -pan * 0.4, true, 0, tone(ra), hold);
+        pluck(ma, 0.38 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
+        pluck(mb, 0.2 * amp * loud(rb), pan * 0.8, true, 0.17, tone(rb), hold);
+      } else {                     // passer: a firm finger pluck; passed rider: a softer answer
+        pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
+        pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
+      }
       return;
     }
-    bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold);
-    bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07);
+    if (cue && acc) {
+      bell(mb - 2, 0.06 * amp * loud(rb), pan, idB, false, tone(rb), hold);
+      bell(mb, 0.17 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.06);
+      bell(ma, 0.06 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.15);
+    } else if (cue) {
+      bell(ma + 2, 0.06 * amp * loud(ra), -pan * 0.5, idA, false, tone(ra), hold);
+      bell(ma, 0.12 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.09);
+      bell(mb, 0.07 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.17);
+    } else {
+      bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold);
+      bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07);
+    }
   }
 
   function sample(sim, phaseRow) {
@@ -320,6 +355,8 @@
   function renderWord() {
     const el = $('sndWord');
     el.textContent = word.length ? word.slice(-28).join(' ') : 'Waiting for the first overtake…';
+    const nAcc = causes.filter(c => c.acc).length, nC = causes.length;
+    $('sndCauseShare').textContent = nC ? `last 60 s: ${Math.round(100 * nAcc / nC)} % accelerating ▲, ${Math.round(100 * (nC - nAcc) / nC)} % decelerating ▼ (${nC} passes)` : 'no passes in the last 60 s';
     $('sndReadout').textContent = `${total} crossings so far · Cx* ${lastCx.toFixed(2)} → beat every ${beatInterval(lastCx).toFixed(1)} s · PCR ${lastPcr.toFixed(2)} → sweep and tension`;
   }
 
@@ -347,7 +384,12 @@
         const rad = 2.5 + 4 * (n.e === undefined ? 0.4 : n.e);
         g.fillStyle = riderColor(n.id); g.strokeStyle = '#12343d'; g.lineWidth = 0.6; g.globalAlpha = 0.35 + 0.65 * (n.w === undefined ? 1 : n.w);
         g.beginPath(); if (n.left) g.arc(x, y, rad, 0, 7); else g.rect(x - rad, y - rad, 2 * rad, 2 * rad); g.fill(); g.globalAlpha = 1; g.stroke();
-        if (vis.length < 70) { g.fillStyle = '#12343d'; g.fillText(n.g, x + 5, y - 4); }
+        if (n.acc !== undefined) {   // ▲ acceleration-driven, ▼ deceleration-driven
+          g.fillStyle = n.acc ? '#c1121f' : '#0b4f8a'; g.beginPath();
+          const yy = n.acc ? y - rad - 3 : y + rad + 3, d = n.acc ? -4 : 4;
+          g.moveTo(x - 3.5, yy); g.lineTo(x + 3.5, yy); g.lineTo(x, yy + d); g.closePath(); g.fill();
+        }
+        if (vis.length < 70) { g.fillStyle = '#12343d'; g.fillText(n.g, x + 6, y - 6); }
       });
       g.fillStyle = '#536d71'; g.fillText(`${Math.max(0, Math.floor(t0))} s`, left, h - 2); g.fillText(`${Math.floor(t1)} s`, right - 30, h - 2);
       if (ctx && on && !scoreActive) { const paused = lab.paused(); if (paused && ctx.state === 'running') ctx.suspend(); if (!paused && ctx.state === 'suspended') ctx.resume(); }
@@ -375,7 +417,7 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {
