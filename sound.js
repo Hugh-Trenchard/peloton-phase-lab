@@ -69,7 +69,7 @@
   // stack, a third (two scale degrees) per place in fields of up to 14, a single degree in bigger ones; each 2.5 m of
   // open road between a rider and the one ahead (beyond a bike length) adds one more degree, up to an octave per gap.
   // So a tight line sounds as a chord of stacked thirds, a gap breaks the stack, and a dropped group sits lower.
-  const BIKE_LEN = 1.75, GAP_STEP = 2.5;
+  const BIKE_LEN = 1.75, GAP_STEP = 2.5, EVEN_LEN = 0.3;   // s: length of every note in 'even' mode
   function degreeMap(byId) {
     const deg = new Map(), per = order.length <= 14 ? 2 : 1; let d = 0;
     order.forEach((id, j) => {
@@ -166,7 +166,7 @@
     }
     while (active.length > 64) active.shift();
   }
-  function pluck(m, amp, pan, soft, when, cutoff, track) {
+  function pluck(m, amp, pan, soft, when, cutoff, track, len) {
     if (!body) body = makeBody();
     const at = ctx.currentTime + 0.01 + (when || 0);
     const src = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
@@ -175,6 +175,7 @@
     else src.connect(g);
     g.connect(p); p.connect(body); src.start(at);
     if (track) active.push({ g, at });
+    if (len) g.gain.setTargetAtTime(0, at + len, 0.025);          // even, short notes: stop after len seconds
   }
   function strumAt(ms, amp, gap, off) {    // ms: high to low; strummed from the bass string up, starting off s from now
     const notes = [...new Set(ms.map(inGuitar))].sort((x, y) => x - y).slice(0, 6);
@@ -184,11 +185,12 @@
   const beatInterval = cx => clamp(4 / Math.pow(2, (cx - 1) * 1.5), 0.5, 4);   // simulated seconds per beat
   const guitar = () => $('sndInstr').value === 'guitar';
 
-  function bell(m, amp, pan, id, solo, cutoff, track, when) {
+  function bell(m, amp, pan, id, solo, cutoff, track, when, len) {
     const t = ctx.currentTime + 0.01 + (when || 0), f = mtof(m), dur = track ? 4 : solo ? 1.8 : 1.2;
     const g = ctx.createGain(), p = ctx.createStereoPanner(); p.pan.value = pan;
     if (track) active.push({ g, at: t });
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
+    if (len) { g.gain.setTargetAtTime(0, t + len, 0.025); } else g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     // slight per-rider timbre: the upper partials shift with rider id
     [[1, 1], [2.0 + 0.004 * (id % 13), 0.38], [3.0 + 0.011 * (id % 13), 0.18], [solo ? 4.16 : 5.4, 0.08]].forEach(([q, a]) => {
       const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = f * q; og.gain.value = a;
@@ -258,37 +260,38 @@
     const dim = solo >= 0 && !isSolo ? 0.25 : 1;
     const pan = (left ? -0.65 : 0.65);
     const amp = dim * (isSolo ? 1.8 : 1);
-    const useEffort = $('sndEffort').checked, useDraft = $('sndDraft').checked, hold = $('sndDamp').checked;
+    const useEffort = $('sndEffort').checked, useDraft = $('sndDraft').checked;
+    const lenMode = $('sndLen').value, hold = lenMode === 'gap', L = lenMode === 'even' ? EVEN_LEN : 0;
     const loud = r => useEffort ? 0.25 + 1.15 * effort(r) : 1;                     // effort sets loudness
     const tone = r => useDraft ? 700 * Math.pow(10, 1.05 * exposure(r)) : 0;        // ~700 Hz sheltered .. ~7.8 kHz exposed
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
     const cue = $('sndCause').checked;
     if (guitar()) {
       if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
-        pluck(mb - 2, 0.2 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
-        pluck(mb, 0.55 * amp * loud(rb), pan * 0.8, false, 0.06, tone(rb), hold);
-        pluck(ma, 0.18 * amp * loud(ra), -pan * 0.4, true, 0.15, tone(ra), hold);
+        pluck(mb - 2, 0.2 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
+        pluck(mb, 0.55 * amp * loud(rb), pan * 0.8, false, 0.06, tone(rb), hold, L);
+        pluck(ma, 0.18 * amp * loud(ra), -pan * 0.4, true, 0.15, tone(ra), hold, L);
       } else if (cue) {            // deceleration: the rider dropping back leads, falling softly into its new note
-        pluck(ma + 2, 0.22 * amp * loud(ra), -pan * 0.4, true, 0, tone(ra), hold);
-        pluck(ma, 0.38 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
-        pluck(mb, 0.2 * amp * loud(rb), pan * 0.8, true, 0.17, tone(rb), hold);
+        pluck(ma + 2, 0.22 * amp * loud(ra), -pan * 0.4, true, 0, tone(ra), hold, L);
+        pluck(ma, 0.38 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
+        pluck(mb, 0.2 * amp * loud(rb), pan * 0.8, true, 0.17, tone(rb), hold, L);
       } else {                     // passer: a firm finger pluck; passed rider: a softer answer
-        pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold);
-        pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold);
+        pluck(mb, 0.5 * amp * loud(rb), pan * 0.8, false, 0, tone(rb), hold, L);
+        pluck(ma, 0.22 * amp * loud(ra), -pan * 0.4, true, 0.09, tone(ra), hold, L);
       }
       return;
     }
     if (cue && acc) {
-      bell(mb - 2, 0.06 * amp * loud(rb), pan, idB, false, tone(rb), hold);
-      bell(mb, 0.17 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.06);
-      bell(ma, 0.06 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.15);
+      bell(mb - 2, 0.06 * amp * loud(rb), pan, idB, false, tone(rb), hold, 0, L);
+      bell(mb, 0.17 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.06, L);
+      bell(ma, 0.06 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.15, L);
     } else if (cue) {
-      bell(ma + 2, 0.06 * amp * loud(ra), -pan * 0.5, idA, false, tone(ra), hold);
-      bell(ma, 0.12 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.09);
-      bell(mb, 0.07 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.17);
+      bell(ma + 2, 0.06 * amp * loud(ra), -pan * 0.5, idA, false, tone(ra), hold, 0, L);
+      bell(ma, 0.12 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.09, L);
+      bell(mb, 0.07 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0.17, L);
     } else {
-      bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold);
-      bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07);
+      bell(mb, 0.16 * amp * loud(rb), pan, idB, isSolo && idB === solo, tone(rb), hold, 0, L);
+      bell(ma, 0.07 * amp * loud(ra), -pan * 0.5, idA, isSolo && idA === solo, tone(ra), hold, 0.07, L);
     }
   }
 
