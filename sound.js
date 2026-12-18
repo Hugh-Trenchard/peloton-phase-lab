@@ -22,6 +22,11 @@
  *    the next, so it traces the head of the race; its volume follows the effort of the rider who set the note.
  *  - Lower voice (optional, piccolo or whistle): the same for crossing notes below D5, the rest of the bunch; the
  *    piccolo sounds an octave up, the whistle at written pitch moved up an octave below D4 (a low whistle's range).
+ *  - Whistles (the default sound): ornaments follow the pass (a cut, a grace note above, for an accelerating pass;
+ *    a tap, below, for a decelerating one; a roll for 3+ passes on one voice within 0.6 s; a tongued re-attack on
+ *    every new note). Breath follows the rider who set the held note, live: effort brightens it and above 85 %
+ *    overblows a whistle into its upper octave; exposure to the wind adds breath noise. A group that splits off
+ *    gets its own whistle line, panned apart, which fades when the group rejoins the front group.
  *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
  *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
  *    quantiles snare on 2 and 4 and eighth-note hats; above 0.738 kick on every beat and sixteenth hats; above PCR 1
@@ -213,35 +218,83 @@
   // ---------- held upper voice: piccolo or whistle ----------
   const UPPER = ROOT + 24;      // D5: the top octave of the crossing notes
   const LOW_WHISTLE = ROOT + 12;  // D4: lowest note of the lower whistle (a low whistle's range)
-  const winds = {};               // 'hi' (top octave) and 'lo' (below it)
+  const winds = {};               // 'hi' (top octave), 'lo' (below it), 'g<n>' (a group that has split off)
+  let leadGroup = 0;              // the group of the front rider
+  const kindOf = which => which === 'hi' ? $('sndUpper').value : which === 'lo' ? $('sndLower').value
+    : ($('sndLower').value !== 'off' ? $('sndLower').value : $('sndUpper').value !== 'off' ? $('sndUpper').value : 'whistle');
   function windVoice(which) {
     if (winds[which]) return winds[which];
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
     const nz = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), gn = ctx.createGain();
     const vib = ctx.createOscillator(), vibG = ctx.createGain(), out = ctx.createGain(), p = ctx.createStereoPanner();
-    o1.type = 'sine'; o2.type = 'triangle'; g2.gain.value = 0.18;
-    nz.buffer = noise(); nz.loop = true; bp.type = 'bandpass'; bp.Q.value = 9; gn.gain.value = 0.05;
-    vib.frequency.value = which === 'hi' ? 5.6 : 5.1; vibG.gain.value = 0;       // slightly different vibrato rates
+    o1.type = 'sine'; o2.type = 'triangle'; g2.gain.value = 0.04;
+    nz.buffer = noise(); nz.loop = true; bp.type = 'bandpass'; bp.Q.value = 9; gn.gain.value = 0.08;
+    vib.frequency.value = which === 'hi' ? 5.6 : which === 'lo' ? 5.1 : 4.7 + 0.3 * (+which.slice(1) % 4); vibG.gain.value = 0;
     vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
     o1.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
-    out.gain.value = 0; p.pan.value = which === 'hi' ? 0.35 : -0.35; out.connect(p); p.connect(master); p.connect(reverb);
+    out.gain.value = 0;
+    p.pan.value = which === 'hi' ? 0.35 : which === 'lo' ? -0.35 : [-0.8, 0.8, -0.6, 0.6, -0.15][(+which.slice(1)) % 5];
+    out.connect(p); p.connect(master); p.connect(reverb);
     [o1, o2, nz, vib].forEach(n => n.start());
-    return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, m: null });
+    return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, m: null, rid: null, over: false, hits: [] });
   }
-  function windNote(which, m, amp) {    // glide to m and hold it
-    const kind = $(which === 'hi' ? 'sndUpper' : 'sndLower').value, w = windVoice(which), t = ctx.currentTime;
-    let sm = kind === 'piccolo' ? m + 12 : m;                                  // piccolo sounds an octave up
-    if (which === 'lo' && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
-    const f = mtof(sm), glide = w.m === null ? 0.001 : 0.035;
-    w.o1.frequency.setTargetAtTime(f, t, glide); w.o2.frequency.setTargetAtTime(2 * f, t, glide);
-    w.bp.frequency.setTargetAtTime(f, t, 0.035);
-    w.g2.gain.setTargetAtTime(kind === 'piccolo' ? 0.2 : 0.04, t, 0.1);       // piccolo brighter, whistle purer
-    w.gn.gain.setTargetAtTime(kind === 'piccolo' ? 0.04 : 0.11, t, 0.1);      // whistle breathier
-    w.vibG.gain.setTargetAtTime(kind === 'piccolo' ? 14 : 5, t, 0.4);         // vibrato depth, cents
-    w.out.gain.setTargetAtTime(amp, t, w.m === null ? 0.08 : 0.05);
-    w.m = m;
+  // Breath: effort blows harder (brighter; above 85 % effort a whistle overblows into its upper octave), exposure to
+  // the wind adds breath noise, and effort sets the volume. Applied at each note and again every simulated second
+  // from the rider who set the note, so a held note changes as that rider's effort and shelter change.
+  const OVERBLOW = 0.85;
+  function soundingMidi(which, kind, m, over) {
+    let sm = kind === 'piccolo' ? m + 12 : m;
+    if (which !== 'hi' && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
+    return Math.min(100, sm + (over ? 12 : 0));
   }
-  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
+  function breathe(w, which, r, t) {
+    const kind = kindOf(which), useB = $('sndBreath').checked, e = r ? effort(r) : 0.5, x = r ? exposure(r) : 0.5;
+    const vol = (0.06 + 0.14 * ($('sndEffort').checked ? e : 0.5)) * (which === 'hi' ? 1 : 0.85);
+    const bright = kind === 'piccolo' ? (useB ? 0.12 + 0.2 * e : 0.2) : (useB ? 0.015 + 0.17 * e : 0.04);
+    const air = kind === 'piccolo' ? (useB ? 0.02 + 0.08 * x : 0.04) : (useB ? 0.04 + 0.17 * x : 0.11);
+    w.g2.gain.setTargetAtTime(bright, t, 0.12); w.gn.gain.setTargetAtTime(air, t, 0.12);
+    w.vibG.gain.setTargetAtTime(kind === 'piccolo' ? 14 : 5 + (useB ? 6 * e : 0), t, 0.4);
+    return vol;
+  }
+  // Ornaments (whistle and piccolo): a cut (grace note above) for an accelerating pass, a tap (grace note below)
+  // for a decelerating one, and a roll (note, cut, note, tap, note) when a voice gets 3+ passes within 0.6 s.
+  function windNote(which, m, r, acc) {
+    const kind = kindOf(which), w = windVoice(which), t = ctx.currentTime + 0.005;
+    const over = $('sndBreath').checked && kind === 'whistle' && r && effort(r) > OVERBLOW;
+    const f = mtof(soundingMidi(which, kind, m, over)), first = w.m === null;
+    const vol = breathe(w, which, r, t);
+    const spd = Math.max(0.25, +((document.getElementById('speed') || {}).value) || 1);   // window of 0.6 simulated s
+    w.hits = w.hits.filter(h => h > t - 0.6 / spd); w.hits.push(t);
+    const orn = $('sndOrn').checked && !first ? (w.hits.length >= 3 ? 'roll' : acc === undefined ? null : acc ? 'cut' : 'tap') : null;
+    const set = (hz, at) => { w.o1.frequency.setValueAtTime(hz, at); w.o2.frequency.setValueAtTime(2 * hz, at); };
+    [w.o1.frequency, w.o2.frequency].forEach(p => p.cancelScheduledValues(t));
+    const up = f * Math.pow(2, 2 / 12), down = f * Math.pow(2, -2 / 12);
+    if (orn === 'cut') { set(up, t); set(f, t + 0.035); }
+    else if (orn === 'tap') { set(down, t); set(f, t + 0.035); }
+    else if (orn === 'roll') { set(f, t); set(up, t + 0.06); set(f, t + 0.09); set(down, t + 0.15); set(f, t + 0.18); }
+    else { const g = first ? 0.001 : 0.035; w.o1.frequency.setTargetAtTime(f, t, g); w.o2.frequency.setTargetAtTime(2 * f, t, g); }
+    w.bp.frequency.setTargetAtTime(f, t, 0.03);
+    w.out.gain.cancelScheduledValues(t);
+    if (first) w.out.gain.setTargetAtTime(vol, t, 0.08);
+    else { w.out.gain.setTargetAtTime(vol * 0.35, t, 0.008); w.out.gain.setTargetAtTime(vol, t + 0.03, 0.02); }   // tongued re-attack
+    w.m = m; w.rid = r ? r.id : null; w.over = over; w.lastOrn = orn;
+  }
+  function windBreathLive(byId) {   // every simulated second: held notes follow their rider's effort and shelter
+    const t = ctx.currentTime;
+    for (const [which, w] of Object.entries(winds)) {
+      if (w.m === null) continue;
+      const r = byId.get(w.rid), kind = kindOf(which);
+      const over = $('sndBreath').checked && kind === 'whistle' && r && effort(r) > OVERBLOW;
+      const vol = breathe(w, which, r, t);
+      w.out.gain.setTargetAtTime(vol, t, 0.2);
+      if (over !== w.over) {        // overblow into, or fall back from, the upper octave
+        const f = mtof(soundingMidi(which, kind, w.m, over));
+        w.o1.frequency.setTargetAtTime(f, t, 0.02); w.o2.frequency.setTargetAtTime(2 * f, t, 0.02); w.bp.frequency.setTargetAtTime(f, t, 0.02);
+        w.over = over;
+      }
+    }
+  }
+  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
   const lowerOn = () => $('sndLower').value !== 'off';
   const upperOn = () => $('sndUpper').value !== 'off';
 
@@ -316,6 +369,7 @@
     const R = sim.riders, byId = new Map(R.map(r => [r.id, r]));
     if (order.length !== R.length || order.some(id => !byId.has(id))) { order = [...R].sort((p, q) => q.x - p.x).map(r => r.id); return; }
     const xFront = Math.max(...R.map(r => r.x));
+    { const fr = byId.get(order[0]); if (fr) leadGroup = fr.group; }
     let changed = true, guard = 0;
     while (changed && guard++ < R.length) {
       changed = false;
@@ -364,10 +418,11 @@
     const taken = m => (up && m >= UPPER) || (low && m < UPPER);
     const P = (m, ...a) => taken(m) ? null : pluck(m, ...a);
     const B = (m, ...a) => taken(m) ? null : bell(m, ...a);
-    const vol = r => 0.06 + 0.14 * (useEffort ? effort(r) : 0.5);
+    // a pass inside a group that has split off goes to that group's own whistle
+    if ((up || low) && $('sndGroups').checked && rb.group !== leadGroup) { windNote('g' + rb.group, mb, rb, acc); return; }
     // the top-octave note goes to the upper voice; the passer's note below it (else the passed rider's) to the lower
-    if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, vol(mb >= ma ? rb : ra)); }
-    if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, 0.85 * vol(m === mb ? rb : ra)); }
+    if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, mb >= ma ? rb : ra, acc); }
+    if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, m === mb ? rb : ra, acc); }
     const cue = $('sndCause').checked;
     if (guitar()) {
       if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
@@ -419,6 +474,13 @@
     if (!on || !ctx) return;
     if (!upperOn() || scoreActive) windOff('hi');
     if (!lowerOn() || scoreActive) windOff('lo');
+    { const byId = new Map(R.map(r => [r.id, r])), present = new Set(R.map(r => r.group)), fr = byId.get(order[0]);
+      if (fr) leadGroup = fr.group;
+      for (const k of Object.keys(winds)) if (k[0] === 'g') {
+        const gid = +k.slice(1);
+        if (scoreActive || !(upperOn() || lowerOn()) || !$('sndGroups').checked || !present.has(gid) || gid === leadGroup) windOff(k);
+      }
+      if (!scoreActive) windBreathLive(byId); }
     const t = ctx.currentTime, pad = $('sndPad').checked && !guitar() && !scoreActive;
     if (guitar() && $('sndPad').checked && !scoreActive) {
       // The beat is Cx*: one strum of the formation chord every beatInterval() simulated seconds, from 4 s with no
@@ -526,7 +588,7 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => Object.fromEntries(Object.entries(winds).map(([k, w]) => [k, { m: w.m, gain: +w.out.gain.value.toFixed(3), hz: Math.round(w.o1.frequency.value) }])), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => Object.fromEntries(Object.entries(winds).map(([k, w]) => [k, { m: w.m, gain: +w.out.gain.value.toFixed(3), hz: Math.round(w.o1.frequency.value), over: w.over, orn: w.lastOrn, air: +w.gn.gain.value.toFixed(3), bright: +w.g2.gain.value.toFixed(3) }])), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {
