@@ -27,6 +27,10 @@
  *    every new note). Breath follows the rider who set the held note, live: effort brightens it and above 85 %
  *    overblows a whistle into its upper octave; exposure to the wind adds breath noise. A group that splits off
  *    gets its own whistle line, panned apart, which fades when the group rejoins the front group.
+ *  - Whistle lines: 2 (front half / back half, the default), 3 or 4 (equal segments of places on the braid staff,
+ *    each line holding the latest pass in its segment), one line per rider (every braid strand a whistle holding its
+ *    rider's place, so each pass moves two lines: a voice exchange), 4 lines front/back × upper/lower side of the
+ *    group as seen in the road view (the passer's lateral position against its group's mean), or the D5 split.
  *  - Whistle split (default: middle of the bunch): passes in the front half of the places go to the upper whistle,
  *    the back half to the lower, so both move about equally; or split at D5 (top octave / below). While a whistle
  *    holds, its note can step (up to two steps of the mode either way) with its rider's place-plus-gap position, each
@@ -234,8 +238,16 @@
   const LOW_WHISTLE = ROOT + 12;  // D4: lowest note of the lower whistle (a low whistle's range)
   const winds = {};               // 'hi' (top octave), 'lo' (below it), 'g<n>' (a group that has split off)
   let leadGroup = 0;              // the group of the front rider
-  const kindOf = which => which === 'hi' ? $('sndUpper').value : which === 'lo' ? $('sndLower').value
+  const kindOf = which => which === 'hi' || which === 'p0' || which === 'q0' || which === 'q1' ? $('sndUpper').value : which === 'lo' || which[0] === 'p' || which[0] === 'q' ? $('sndLower').value
     : ($('sndLower').value !== 'off' ? $('sndLower').value : $('sndUpper').value !== 'off' ? $('sndUpper').value : 'whistle');
+  function panOf(which) {
+    if (which === 'hi') return 0.35; if (which === 'lo') return -0.35;
+    const n = +which.slice(1);
+    if (which[0] === 'p') return 0.6 - 0.4 * n;                                  // front segment right, back left
+    if (which[0] === 'q') return [-0.6, 0.6, -0.25, 0.25][n];                   // upper side (riders' left) left, lower side right
+    if (which[0] === 'r') return -0.75 + 1.5 * ((n * 7) % 12) / 11;             // riders spread across the field
+    return [-0.8, 0.8, -0.6, 0.6, -0.15][n % 5];
+  }
   function windVoice(which) {
     if (winds[which]) return winds[which];
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
@@ -247,7 +259,7 @@
     vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
     o1.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
     out.gain.value = 0;
-    p.pan.value = which === 'hi' ? 0.35 : which === 'lo' ? -0.35 : [-0.8, 0.8, -0.6, 0.6, -0.15][(+which.slice(1)) % 5];
+    p.pan.value = panOf(which);
     out.connect(p); p.connect(master); p.connect(reverb);
     [o1, o2, nz, vib].forEach(n => n.start());
     return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, m: null, rid: null, over: false, hits: [] });
@@ -258,12 +270,12 @@
   const OVERBLOW = 0.85;
   function soundingMidi(which, kind, m, over) {
     let sm = kind === 'piccolo' ? m + 12 : m;
-    if (which !== 'hi' && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
+    if (!['hi', 'p0', 'q0', 'q1'].includes(which) && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
     return Math.min(100, sm + (over ? 12 : 0));
   }
   function breathe(w, which, r, t) {
     const kind = kindOf(which), useB = $('sndBreath').checked, e = r ? effort(r) : 0.5, x = r ? exposure(r) : 0.5;
-    const vol = (0.06 + 0.14 * ($('sndEffort').checked ? e : 0.5)) * (which === 'hi' ? 1 : 0.85);
+    const vol = (0.06 + 0.14 * ($('sndEffort').checked ? e : 0.5)) * (which === 'hi' ? 1 : which[0] === 'r' ? 0.42 : which[0] === 'p' || which[0] === 'q' ? 0.75 : 0.85);
     const bright = kind === 'piccolo' ? (useB ? 0.12 + 0.2 * e : 0.2) : (useB ? 0.015 + 0.17 * e : 0.04);
     const air = kind === 'piccolo' ? (useB ? 0.02 + 0.08 * x : 0.04) : (useB ? 0.04 + 0.17 * x : 0.11);
     w.g2.gain.setTargetAtTime(bright, t, 0.12); w.gn.gain.setTargetAtTime(air, t, 0.12);
@@ -457,16 +469,27 @@
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
     // with an upper voice, notes in the top octave go to the held piccolo or whistle instead
     const up = upperOn() && !scoreActive, low = lowerOn() && !scoreActive;
-    const byPlace = $('sndSplit').value === 'middle', half = Math.floor(order.length / 2);   // places 1..half are the front half
-    const front = k + 1 <= half;                                                           // this pass's place, counted from the front
-    const taken = m => byPlace ? ((up && front) || (low && !front)) : ((up && m >= UPPER) || (low && m < UPPER));
+    const split = $('sndSplit').value, byPlace = split !== 'octave';
+    const S = split === 'seg3' ? 3 : split === 'seg4' ? 4 : 2;                             // lines over the braid staff
+    const seg = Math.min(S - 1, Math.floor(k * S / Math.max(1, order.length - 1)));        // which segment of places this pass is in
+    const front = split === 'quad' ? k + 1 <= Math.floor(order.length / 2) : seg === 0;
+    const taken = m => split === 'strands' ? (up || low) : byPlace ? ((up && front) || (low && !front)) : ((up && m >= UPPER) || (low && m < UPPER));
     const P = (m, ...a) => taken(m) ? null : pluck(m, ...a);
     const B = (m, ...a) => taken(m) ? null : bell(m, ...a);
+    // one line per rider: every strand of the braid is a whistle holding its rider's place; a pass moves two lines
+    if ((up || low) && split === 'strands') { windNote('r' + rb.id, mb, rb, acc); windNote('r' + ra.id, ma, ra); return; }
     // a pass inside a group that has split off goes to that group's own whistle
     if ((up || low) && $('sndGroups').checked && rb.group !== leadGroup) { windNote('g' + rb.group, mb, rb, acc); return; }
-    if (byPlace) {               // split at the middle of the bunch: front-half passes to the upper whistle, back half to the lower
+    if (byPlace && S === 2 && split !== 'quad') {    // split at the middle of the bunch: front-half passes to the upper whistle, back half to the lower
       if (up && front) windNote('hi', mb, rb, acc);
       if (low && !front) windNote('lo', mb, rb, acc);
+    } else if (split === 'quad') {   // front/back half × upper/lower side of the passer's group (as seen in the road view)
+      const mates = order.map(id => lastById.get(id)).filter(r => r && r.group === rb.group);
+      const midY = mates.reduce((t, r) => t + r.y, 0) / Math.max(1, mates.length), upperSide = rb.y >= midY;
+      const key = 'q' + ((front ? 0 : 2) + (upperSide ? 0 : 1));
+      if (front ? up : low) windNote(key, mb, rb, acc);
+    } else if (byPlace) {        // 3 or 4 lines, each taking the passes in its segment of places
+      if (front ? up : low) windNote('p' + seg, mb, rb, acc);
     } else {                     // split at D5: the top-octave note to the upper voice, the note below it to the lower
       if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, mb >= ma ? rb : ra, acc); }
       if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, m === mb ? rb : ra, acc); }
@@ -521,14 +544,25 @@
     renderWord();
     windTrace = windTrace.filter(p => p.t > sim.t - 45);
     { const names = { hi: 'upper', lo: 'lower' }, nm = m => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
-      const parts = Object.entries(winds).filter(([, w]) => w.m !== null).sort(([a], [b]) => a.localeCompare(b)).map(([k, w]) =>
-        `${names[k] || 'group ' + (+k.slice(1) + 1)} ${nm(w.m)}${Math.abs(w.drift || 0) >= 0.25 ? (w.drift > 0 ? ' ↗' : ' ↘') : ''}${w.over ? ' (overblown)' : ''}, rider ${w.rid + 1}`);
-      $('sndWinds').textContent = parts.length ? 'Whistles now: ' + parts.join(' · ') : ''; }
+      const parts = Object.entries(winds).filter(([, w]) => w.m !== null).sort(([a], [b]) => a[0] === b[0] ? (+a.slice(1) || 0) - (+b.slice(1) || 0) : a.localeCompare(b)).map(([k, w]) =>
+        `${names[k] || (k[0] === 'g' ? 'group ' + (+k.slice(1) + 1) : k[0] === 'p' ? 'line ' + (+k.slice(1) + 1) : k[0] === 'q' ? ['front-upper', 'front-lower', 'back-upper', 'back-lower'][+k.slice(1)] : 'strand ' + (+k.slice(1) + 1))} ${nm(w.m)}${Math.abs(w.drift || 0) >= 0.25 ? (w.drift > 0 ? ' ↗' : ' ↘') : ''}${w.over ? ' (overblown)' : ''}, rider ${w.rid + 1}`);
+      $('sndWinds').textContent = parts.length ? 'Whistles now: ' + parts.slice(0, 6).join(' · ') + (parts.length > 6 ? ` · and ${parts.length - 6} more` : '') : ''; }
     if (!on || !ctx) return;
-    if (!upperOn() || scoreActive) windOff('hi');
-    if (!lowerOn() || scoreActive) windOff('lo');
+    if (!upperOn() || scoreActive) ['hi', 'p0', 'q0', 'q1'].forEach(windOff);
+    if (!lowerOn() || scoreActive) ['lo', 'p1', 'p2', 'p3', 'q2', 'q3'].forEach(windOff);
+    if ((!upperOn() && !lowerOn()) || scoreActive) Object.keys(winds).filter(k => k[0] === 'r').forEach(windOff);
     { const byId = new Map(R.map(r => [r.id, r])), present = new Set(R.map(r => r.group)), fr = byId.get(order[0]);
       if (fr) leadGroup = fr.group;
+      const split = $('sndSplit').value, S = split === 'seg3' ? 3 : split === 'seg4' ? 4 : 0;
+      for (const k of Object.keys(winds)) {
+        const used = k === 'hi' || k === 'lo' ? (split === 'middle' || split === 'octave') : k[0] === 'p' ? +k.slice(1) < S : k[0] === 'q' ? split === 'quad'
+          : k[0] === 'r' ? split === 'strands' && byId.has(+k.slice(1)) : true;
+        if (!used) windOff(k);
+      }
+      if (split === 'strands' && on && ctx && (upperOn() || lowerOn())) {      // every strand sounds from the start, at its place
+        const dm = degreeMap(byId);
+        for (const r of R) { const w = winds['r' + r.id]; if (!w || w.m === null) windNote('r' + r.id, degMidi(dm.get(r.id) ?? 0), r); }
+      }
       for (const k of Object.keys(winds)) if (k[0] === 'g') {
         const gid = +k.slice(1);
         if (scoreActive || !(upperOn() || lowerOn()) || !$('sndGroups').checked || !present.has(gid) || gid === leadGroup) windOff(k);
@@ -605,7 +639,8 @@
       const WC = { hi: '#c1121f', lo: '#0b4f8a' };
       const byVoice = {}; windTrace.forEach(p => (byVoice[p.which] = byVoice[p.which] || []).push(p));
       for (const [which, pts] of Object.entries(byVoice)) {
-        g.strokeStyle = WC[which] || '#6c757d'; g.lineWidth = 2.2; g.globalAlpha = 0.55; g.beginPath(); let pen = false;
+        g.strokeStyle = WC[which] || (which[0] === 'r' ? riderColor(+which.slice(1)) : which[0] === 'p' || which[0] === 'q' ? ['#c1121f', '#b8860b', '#1b7f5a', '#0b4f8a'][+which.slice(1)] : '#6c757d');
+        g.lineWidth = which[0] === 'r' ? 1.6 : 2.2; g.globalAlpha = 0.55; g.beginPath(); let pen = false;
         pts.forEach((p, i) => {
           const tEnd = i + 1 < pts.length ? pts[i + 1].t : t1;
           if (p.m === null || tEnd < t0) { pen = false; return; }
