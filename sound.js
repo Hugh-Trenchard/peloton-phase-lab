@@ -33,6 +33,8 @@
  *    group as seen in the road view (the passer's lateral position against its group's mean), or the D5 split.
  *  - With 3 or 4 lines the inner lines are reeds (PeriodicWave timbres): an oboe (bright, nasal, B♭3–F6, light
  *    vibrato) and a clarinet (odd harmonics, dark and hollow, D3–B♭5, no vibrato); effort opens their tone.
+ *  - Smoothing (whistle and reed lines): a shortest note per line (Gentle 0.25 s, Strong 0.5 s); faster passes are
+ *    merged into a slur to the latest note.
  *  - Whistle split (default: middle of the bunch): passes in the front half of the places go to the upper whistle,
  *    the back half to the lower, so both move about equally; or split at D5 (top octave / below). While a whistle
  *    holds, its note can step (up to two steps of the mode either way) with its rider's place-plus-gap position, each
@@ -310,24 +312,45 @@
   }
   // Ornaments (whistle and piccolo): a cut (grace note above) for an accelerating pass, a tap (grace note below)
   // for a decelerating one, and a roll (note, cut, note, tap, note) when a voice gets 3+ passes within 0.6 s.
+  // Smoothing: each line has a shortest note (Gentle 0.25 s, Strong 0.5 s, real time). Passes that arrive sooner are
+  // not chased one by one: the line waits out its current note, then slurs (a short glide, no tonguing, no ornament)
+  // to the latest note it was given. The braid word, letters and score still record every pass.
+  const wall = () => performance.now() / 1000;          // real seconds, as heard
+  const minNote = () => ({ off: 0, gentle: 0.25, strong: 0.5 })[$('sndSmooth').value] || 0;
   function windNote(which, m, r, acc) {
+    const w = windVoice(which), now = wall(), gap = minNote();
+    if (!gap || w.m === null || w.lastChange === undefined || now - w.lastChange >= gap) {
+      if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+      w.pend = null; w.lastChange = now; return windNoteNow(which, m, r, acc, false);   // in time: a normal, tongued note
+    }
+    w.pend = { m, rid: r ? r.id : null };                                  // keep only the latest
+    const fire = () => {
+      w.timer = null; const p = w.pend; if (!p || w.m === null || !on) { w.pend = null; return; }
+      const wait = w.lastChange + minNote() - wall();               // something else changed the note meanwhile
+      if (wait > 0.005) { w.timer = setTimeout(fire, wait * 1000); return; }
+      w.pend = null; w.lastChange = wall(); windNoteNow(which, p.m, lastById.get(p.rid), undefined, true);
+    };
+    if (!w.timer) w.timer = setTimeout(fire, Math.max(10, (w.lastChange + gap - now) * 1000));
+  }
+  function windNoteNow(which, m, r, acc, slur) {
     const kind = kindOf(which), w = windVoice(which), t = ctx.currentTime + 0.005;
     const over = $('sndBreath').checked && kind === 'whistle' && r && effort(r) > OVERBLOW;
     const f = mtof(soundingMidi(which, kind, m, over)), first = w.m === null;
     w.f = f; const vol = breathe(w, which, r, t);
     const spd = Math.max(0.25, +((document.getElementById('speed') || {}).value) || 1);   // window of 0.6 simulated s
     w.hits = w.hits.filter(h => h > t - 0.6 / spd); w.hits.push(t);
-    const orn = $('sndOrn').checked && !first ? (w.hits.length >= 3 ? 'roll' : acc === undefined ? null : acc ? 'cut' : 'tap') : null;
+    const orn = $('sndOrn').checked && !first && !slur ? (w.hits.length >= 3 ? 'roll' : acc === undefined ? null : acc ? 'cut' : 'tap') : null;
     const set = (hz, at) => { w.o1.frequency.setValueAtTime(hz, at); w.o2.frequency.setValueAtTime(2 * hz, at); };
     [w.o1.frequency, w.o2.frequency].forEach(p => p.cancelScheduledValues(t));
     const up = f * Math.pow(2, 2 / 12), down = f * Math.pow(2, -2 / 12);
     if (orn === 'cut') { set(up, t); set(f, t + 0.035); }
     else if (orn === 'tap') { set(down, t); set(f, t + 0.035); }
     else if (orn === 'roll') { set(f, t); set(up, t + 0.06); set(f, t + 0.09); set(down, t + 0.15); set(f, t + 0.18); }
-    else { const g = first ? 0.001 : 0.035; w.o1.frequency.setTargetAtTime(f, t, g); w.o2.frequency.setTargetAtTime(2 * f, t, g); }
+    else { const g = first ? 0.001 : slur ? 0.06 : 0.035; w.o1.frequency.setTargetAtTime(f, t, g); w.o2.frequency.setTargetAtTime(2 * f, t, g); }
     w.bp.frequency.setTargetAtTime(f, t, 0.03);
     w.out.gain.cancelScheduledValues(t);
     if (first) w.out.gain.setTargetAtTime(vol, t, 0.08);
+    else if (slur) w.out.gain.setTargetAtTime(vol, t, 0.08);                                                // slurred: no new attack
     else { w.out.gain.setTargetAtTime(vol * 0.35, t, 0.008); w.out.gain.setTargetAtTime(vol, t + 0.03, 0.02); }   // tongued re-attack
     w.m = m; w.rid = r ? r.id : null; w.over = over; w.lastOrn = orn;
     w.ref = r ? degreeCont(lastById, r.id) : null; w.drift = 0; w.q = 0;
@@ -385,7 +408,7 @@
       });
     }
   }
-  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { windTrace.push({ t: simNow, which, m: null }); w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
+  function windOff(which) { const w = winds[which]; if (w && w.timer) { clearTimeout(w.timer); w.timer = null; w.pend = null; } if (w && w.m !== null) { windTrace.push({ t: simNow, which, m: null }); w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
   const lowerOn = () => $('sndLower').value !== 'off';
   const upperOn = () => $('sndUpper').value !== 'off';
 
@@ -475,7 +498,9 @@
         while (dd - q >= 1.3 && q < 2) q++;
         while (q - dd >= 1.3 && q > -2) q--;
         if (q === w.q) continue;
-        w.q = q; w.drift = -q; driftStep(which, w, degMidi(w.deg + q));
+        if (w.pend) continue;                                                // a held-back pass will move this line anyway
+        if (minNote() && w.lastChange !== undefined && wall() - w.lastChange < minNote()) continue;   // too soon: try again next tick
+        w.q = q; w.drift = -q; w.lastChange = wall(); driftStep(which, w, degMidi(w.deg + q));
       }
     }
     let changed = true, guard = 0;

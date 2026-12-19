@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peloton Phase Lab with sound</title>
 <meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
-<link rel="stylesheet" href="style.css?v=20261218n">
+<link rel="stylesheet" href="style.css?v=20261218o">
 </head>
 <body>
 <header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB</a><h1>One group, shifting dynamics through speed</h1></div><p class="deck">A peloton holds together through shared shelter. Raise the pace and riders lose the spare capacity to move up, so the group lines out; raise it further and the weakest cannot hold a wheel, and anyone stuck behind them goes too.</p><a href="#method">About the model</a></header>
@@ -144,6 +144,7 @@
       <button id="sndToggle">Turn sound on</button>
       <label class="slider">Volume <input id="sndVol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
       <label class="slider">Instrument <select id="sndInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells and pad</option></select></label>
+      <label class="slider">Smoothing <select id="sndSmooth"><option value="off">Off: every pass</option><option value="gentle" selected>Gentle: notes at least 0.25 s</option><option value="strong">Strong: notes at least 0.5 s</option></select></label>
       <label class="slider">Upper voice <select id="sndUpper"><option value="off">Off</option><option value="piccolo">Piccolo (held)</option><option value="whistle" selected>Whistle (held)</option></select></label>
       <label class="slider">Whistle lines <select id="sndSplit"><option value="middle" selected>2 lines: front half / back half</option><option value="seg3">3 lines: thirds of the braid staff</option><option value="seg4">4 lines: quarters of the braid staff</option><option value="quad">4 lines: front/back half × upper/lower side</option><option value="strands">One line per rider (each braid strand)</option><option value="octave">2 lines split at D5 (top octave / below)</option></select></label>
       <label class="slider">Lower voice <select id="sndLower"><option value="off">Off</option><option value="piccolo">Piccolo (held)</option><option value="whistle" selected>Whistle (held)</option></select></label>
@@ -186,6 +187,7 @@
     <p><b>Whistles.</b> By default both voices are whistles, so the overtakes are heard as two held wind lines, and the guitar (or bells) plays only the chords you switch on; set either voice to Off to hear the guitar take its notes. Three things shape the whistles. <i>Ornaments</i> follow how each pass happened, in the manner of Irish whistle playing: an accelerating pass lands with a cut (a flick to the grace note above), a decelerating one with a tap (a flick below), and a burst of three or more passes on one voice within 0.6 simulated seconds becomes a roll; every new note is tongued. <i>Breath</i> follows the rider who set the held note, live, every simulated second: the harder that rider works, the brighter the tone, and above 85 % of its MSO the whistle overblows into its upper octave, as a real whistle does when blown hard; the more exposed the rider is to the wind, the more breath noise. <i>Groups:</i> when a group splits off, passes inside it get a whistle of their own, panned apart, so a breakaway or a dropped group is heard as a separate line; it fades when the group rejoins the front group.</p>
     <p><b>Whistle split and drift.</b> By default the two whistles split the bunch at its middle: passes in the front half of the places go to the upper whistle, those in the back half to the lower, so both change about equally often (the alternative splits at D5, the top octave against everything below). While a whistle holds a note, the note can drift with the position of the rider who set it, measured as its place plus the open road around it: when the rider drops back from the riders ahead by a full step (with a margin, so it cannot flicker), the whistle moves cleanly down one note of the mode, and closing up moves it up, by up to two notes either way. Each drift note is sustained, steady, until the next crossing or the next full step, so even a long hold follows the race without sliding. The panel names each whistle's current note and rider (↗ or ↘ after it has drifted up or down), and the score draws each whistle as a line: upper red, lower blue, groups grey.</p>
     <p><b>Whistle lines.</b> The braid staff (the riders' places, front first) can be divided among more whistles. With 2 lines the front half of the places goes to the upper whistle and the back half to the lower. With 3 or 4 lines the places are split into equal segments, each with its own whistle holding the note of the latest pass in its segment, panned from the front on the right to the back on the left; the front segment uses the upper voice's instrument and the rest the lower's. With front/back × upper/lower there are four lines: the front or back half of the places, crossed with the upper or lower side of the bunch as seen in the road view (the passing rider's position across the road compared with the middle of its group; the upper side is the riders' left), so the same place sounds in a different line depending on which side of the bunch the pass happens; upper-side lines are heard on the left, lower-side on the right. With one line per rider every strand of the braid is its own whistle, holding its rider's current place: every pass moves two lines at once, the passer stepping up and the passed rider stepping down, a voice exchange, so the whole braid is heard as counterpoint. With 3 or 4 lines the inner lines are reeds rather than whistles, so each line has its own timbre and register, as in a wind section: with 3 lines the middle line is an oboe; with 4 lines (or front/back × upper/lower) the second line is an oboe (bright and nasal, B♭3–F6, a little vibrato) and the third a clarinet (dark and hollow, from its low chalumeau register, D3–B♭5, no vibrato). The harder their rider works, the brighter and more cutting the reed sounds. Whistles change only when an overtake changes the order (one rider 0.3 m ahead of the other); sideways shuffling within the bunch does not change a note.</p>
+    <p><b>Smoothing.</b> When passes come faster than a line can sing them, Smoothing gives each whistle or reed line a shortest note: 0.25 s with Gentle (the default), 0.5 s with Strong. A pass that arrives sooner is not sounded at once: the line finishes its note, then slurs (a short glide, no new attack and no ornament) to the latest note it was given, so a flurry of passes becomes one smooth move to where the riders ended up. The braid word, the letters and the score still record every pass. Drift steps wait in the same way. Choose Off to hear every pass.</p>
     <p><b>Drum beat from PCR.</b> A synthesised kick, snare and hi-hat keep time like a heart rate under effort: the tempo is 60 + 120 × PCR beats per minute (about 115 at PCR 0.46, 150 at 0.74, 180 at 1), in real time rather than scaled by playback speed. The pattern gets busier at the paper's thresholds: below PCR 0.488 a kick on 1 and 3 with quarter-note hi-hat; between the Scratch quantiles a snare on 2 and 4 and eighth-note hats; above 0.738 a kick on every beat and sixteenth hats; above PCR 1, beyond what riders can sustain, a crash cymbal on each bar.</p>
     <p><b>Phase is mode.</b> Collective acceleration Lydian, compact-static Ionian, compact-convective low output Mixolydian, high output Dorian, collective deceleration Aeolian, stretched Phrygian, stretched-fatigued Locrian, decoupled whole tone. Each change of phase strikes a low gong and appears in the braid word as ‖ and the phase label. A rotating paceline is a periodic braid and you hear it as a repeating figure; convective mixing never quite repeats.</p>
   </details>
@@ -311,13 +313,13 @@
 </section>
 </main>
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
-<script src="model.js?v=20261218n"></script>
-<script src="app.js?v=20261218n"></script>
-<script src="words.js?v=20261218n"></script>
-<script src="braidwords.js?v=20261218n"></script>
-<script src="sound.js?v=20261218n"></script>
-<script src="scores/samples.js?v=20261218n"></script>
-<script src="scores/orchestra/index.js?v=20261218n"></script>
-<script src="score.js?v=20261218n"></script>
+<script src="model.js?v=20261218o"></script>
+<script src="app.js?v=20261218o"></script>
+<script src="words.js?v=20261218o"></script>
+<script src="braidwords.js?v=20261218o"></script>
+<script src="sound.js?v=20261218o"></script>
+<script src="scores/samples.js?v=20261218o"></script>
+<script src="scores/orchestra/index.js?v=20261218o"></script>
+<script src="score.js?v=20261218o"></script>
 </body>
 </html>
