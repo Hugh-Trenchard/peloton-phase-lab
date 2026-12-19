@@ -27,6 +27,11 @@
  *    every new note). Breath follows the rider who set the held note, live: effort brightens it and above 85 %
  *    overblows a whistle into its upper octave; exposure to the wind adds breath noise. A group that splits off
  *    gets its own whistle line, panned apart, which fades when the group rejoins the front group.
+ *  - Whistle split (default: middle of the bunch): passes in the front half of the places go to the upper whistle,
+ *    the back half to the lower, so both move about equally; or split at D5 (top octave / below). While a whistle
+ *    holds, its pitch drifts up to ±1.5 semitones with its rider's place-plus-gap position (unrounded open road), so
+ *    a long hold still follows the race. The panel names each whistle's current note and rider, and the score draws
+ *    each whistle's line.
  *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
  *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
  *    quantiles snare on 2 and 4 and eighth-note hats; above 0.738 kick on every beat and sixteenth hats; above PCR 1
@@ -72,7 +77,7 @@
   let word = [];                        // recent generators as text
   let tokens = MAX_NOTES_PER_S, lastTok = 0;
   let ctx = null, master, padBus, padFilter, trem, tremDepth, tensionGain, tensionOsc, reverb, wet, voices = [];
-  let causes = [], beatPhase = 0, liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
+  let simNow = 0, driftTick = 0, causes = [], beatPhase = 0, liveWords = null, scoreActive = false, on = false, lastCx = 1, lastPcr = 0.4, inited = false, candidate = null, candRun = 0, phaseLog = [], total = 0;
 
   // ---------- pitch ----------
   function degreeToMidi(deg) {            // deg 0 = front, larger = further back (lower)
@@ -98,6 +103,15 @@
     return deg;
   }
   const degMidi = d => clamp(degreeToMidi(d), 33, 96);
+  function degreeCont(byId, id) {          // as degreeMap, but with open road unrounded: a smooth position in degrees
+    const per = order.length <= 14 ? 2 : 1; let d = 0;
+    for (let j = 0; j < order.length; j++) {
+      if (j) { const a = byId.get(order[j - 1]), b = byId.get(order[j]); d += per + Math.min(7, Math.max(0, a && b ? a.x - b.x - BIKE_LEN : 0) / GAP_STEP); }
+      if (order[j] === id) return d;
+    }
+    return null;
+  }
+  let lastById = new Map(), windTrace = [];   // windTrace: {t, which, m} for the score (m includes drift, in semitones)
 
   // ---------- audio graph ----------
   function makeImpulse(sec) {
@@ -278,6 +292,9 @@
     if (first) w.out.gain.setTargetAtTime(vol, t, 0.08);
     else { w.out.gain.setTargetAtTime(vol * 0.35, t, 0.008); w.out.gain.setTargetAtTime(vol, t + 0.03, 0.02); }   // tongued re-attack
     w.m = m; w.rid = r ? r.id : null; w.over = over; w.lastOrn = orn;
+    w.ref = r ? degreeCont(lastById, r.id) : null; w.drift = 0;
+    [w.o1.detune, w.o2.detune].forEach(p => p.setTargetAtTime(0, t, 0.05));
+    windTrace.push({ t: simNow, which, m });
   }
   function windBreathLive(byId) {   // every simulated second: held notes follow their rider's effort and shelter
     const t = ctx.currentTime;
@@ -294,7 +311,7 @@
       }
     }
   }
-  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
+  function windOff(which) { const w = winds[which]; if (w && w.m !== null) { windTrace.push({ t: simNow, which, m: null }); w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
   const lowerOn = () => $('sndLower').value !== 'off';
   const upperOn = () => $('sndUpper').value !== 'off';
 
@@ -360,7 +377,7 @@
   // ---------- hooks called by app.js ----------
   function reset(sim) {
     order = [...sim.riders].sort((p, q) => q.x - p.x).map(r => r.id);
-    notes = []; chords = []; word = []; causes = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
+    notes = []; chords = []; word = []; causes = []; windTrace = []; phaseNow = null; candidate = null; candRun = 0; phaseLog = []; total = 0; mode = MODES.Cs; lastCx = 1; lastPcr = 0.4;
     fillSolo(sim); renderWord(); $('sndMode').textContent = mode.name;
     if (liveWords) liveWords.reset();
   }
@@ -370,6 +387,20 @@
     if (order.length !== R.length || order.some(id => !byId.has(id))) { order = [...R].sort((p, q) => q.x - p.x).map(r => r.id); return; }
     const xFront = Math.max(...R.map(r => r.x));
     { const fr = byId.get(order[0]); if (fr) leadGroup = fr.group; }
+    lastById = byId; simNow = sim.t;
+    // drift: while a whistle holds, its pitch slides (up to ±1.5 semitones) as its rider's place-plus-gap position
+    // changes: dropping back from the riders ahead lowers it, closing up raises it. Five times a simulated second.
+    if (ctx && on && !scoreActive && (++driftTick % 4 === 0) && $('sndDrift').checked) {
+      const t = ctx.currentTime;
+      for (const [which, w] of Object.entries(winds)) {
+        if (w.m === null || w.ref === null || w.ref === undefined) continue;
+        const now = degreeCont(byId, w.rid); if (now === null) continue;
+        const semis = clamp(-(now - w.ref) * 1.7, -1.5, 1.5);       // a degree is about 1.7 semitones
+        if (Math.abs(semis - w.drift) < 0.03) continue;
+        w.drift = semis; [w.o1.detune, w.o2.detune].forEach(p => p.setTargetAtTime(100 * semis, t, 0.25));
+        windTrace.push({ t: sim.t, which, m: w.m + semis });
+      }
+    }
     let changed = true, guard = 0;
     while (changed && guard++ < R.length) {
       changed = false;
@@ -415,14 +446,20 @@
     if (hold) damp(ctx.currentTime + 0.005);                                         // the previous notes stop here
     // with an upper voice, notes in the top octave go to the held piccolo or whistle instead
     const up = upperOn() && !scoreActive, low = lowerOn() && !scoreActive;
-    const taken = m => (up && m >= UPPER) || (low && m < UPPER);
+    const byPlace = $('sndSplit').value === 'middle', half = Math.floor(order.length / 2);   // places 1..half are the front half
+    const front = k + 1 <= half;                                                           // this pass's place, counted from the front
+    const taken = m => byPlace ? ((up && front) || (low && !front)) : ((up && m >= UPPER) || (low && m < UPPER));
     const P = (m, ...a) => taken(m) ? null : pluck(m, ...a);
     const B = (m, ...a) => taken(m) ? null : bell(m, ...a);
     // a pass inside a group that has split off goes to that group's own whistle
     if ((up || low) && $('sndGroups').checked && rb.group !== leadGroup) { windNote('g' + rb.group, mb, rb, acc); return; }
-    // the top-octave note goes to the upper voice; the passer's note below it (else the passed rider's) to the lower
-    if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, mb >= ma ? rb : ra, acc); }
-    if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, m === mb ? rb : ra, acc); }
+    if (byPlace) {               // split at the middle of the bunch: front-half passes to the upper whistle, back half to the lower
+      if (up && front) windNote('hi', mb, rb, acc);
+      if (low && !front) windNote('lo', mb, rb, acc);
+    } else {                     // split at D5: the top-octave note to the upper voice, the note below it to the lower
+      if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, mb >= ma ? rb : ra, acc); }
+      if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, m === mb ? rb : ra, acc); }
+    }
     const cue = $('sndCause').checked;
     if (guitar()) {
       if (cue && acc) {            // acceleration: a rising grace note into a firm pluck from the passer, then the answer
@@ -471,6 +508,11 @@
     notes = notes.filter(n => n.t > sim.t - 40);
     lastCx = sim.metric.cx || 1; lastPcr = sim.metric.pcr || 0;
     renderWord();
+    windTrace = windTrace.filter(p => p.t > sim.t - 45);
+    { const names = { hi: 'upper', lo: 'lower' }, nm = m => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
+      const parts = Object.entries(winds).filter(([, w]) => w.m !== null).sort(([a], [b]) => a.localeCompare(b)).map(([k, w]) =>
+        `${names[k] || 'group ' + (+k.slice(1) + 1)} ${nm(w.m)}${Math.abs(w.drift || 0) >= 0.25 ? (w.drift > 0 ? ' ↗' : ' ↘') : ''}${w.over ? ' (overblown)' : ''}, rider ${w.rid + 1}`);
+      $('sndWinds').textContent = parts.length ? 'Whistles now: ' + parts.join(' · ') : ''; }
     if (!on || !ctx) return;
     if (!upperOn() || scoreActive) windOff('hi');
     if (!lowerOn() || scoreActive) windOff('lo');
@@ -548,6 +590,20 @@
         g.fillStyle = c.phase ? PHASE_COLOR[c.phase] : '#eef2f1'; g.fillRect(x0, bottom + 6, x1 - x0 + 0.5, 8);
       });
       g.fillStyle = '#536d71'; g.fillText('phase', 2, bottom + 14);
+      // whistle lines: each held note as a stepped line (with its drift), upper red, lower blue, groups grey
+      const WC = { hi: '#c1121f', lo: '#0b4f8a' };
+      const byVoice = {}; windTrace.forEach(p => (byVoice[p.which] = byVoice[p.which] || []).push(p));
+      for (const [which, pts] of Object.entries(byVoice)) {
+        g.strokeStyle = WC[which] || '#6c757d'; g.lineWidth = 2.2; g.globalAlpha = 0.55; g.beginPath(); let pen = false;
+        pts.forEach((p, i) => {
+          const tEnd = i + 1 < pts.length ? pts[i + 1].t : t1;
+          if (p.m === null || tEnd < t0) { pen = false; return; }
+          const xa = X(Math.max(p.t, t0)), xb = X(tEnd), y = Y(p.m);
+          if (!pen) { g.moveTo(xa, y); pen = true; } else g.lineTo(xa, y);
+          g.lineTo(xb, y);
+        });
+        g.stroke(); g.globalAlpha = 1;
+      }
       const vis = notes.filter(n => n.t >= t0);
       vis.forEach(n => {
         const x = X(n.t), y = Y(n.m);
