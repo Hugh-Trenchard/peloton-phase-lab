@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hear the braid: a 3-minute peloton sample</title>
+<meta name="claude:search" content="A three-minute sample of an 18-rider simulated peloton at 35 km/h, shown on the road and played as music: overtakes are braid crossings, sounded by piccolo, whistle, clarinet and bass recorder lines, with a scrolling note graph.">
+<link rel="stylesheet" href="style.css?v=s1">
+<style>
+.lab{grid-template-columns:minmax(0,1fr)}
+.lab aside,.stage .experiments,.stage .metrics,.stage .grouphases,#reset,.transport label,.viewbar:not(.playrow),section.plots,section.occupancy,section.rider-panel,section.reading,#method{display:none!important}
+.sampleinfo{font-size:14px;color:#536d71;margin:10px 0 0}
+</style>
+</head>
+<body>
+<header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB · RECORDED RACE</a><h1>Hear the braid: three minutes of a peloton</h1></div><p class="deck">Eighteen simulated riders ride 35 km/h on the flat for three minutes, from the usual two-row start. Every overtake is a crossing of two strands of a braid, and every crossing is a note. Press <b>Play</b> to watch the bunch and hear it.</p></header>
+<main>
+
+
+<section class="lab" aria-label="Interactive peloton simulation">
+  <div class="stage">
+    <div class="stagehead">
+      <div><span class="eyebrow">LIVE PELOTON</span><h2 id="state">Finding its rhythm</h2></div>
+      <span id="clock">0 s</span>
+    </div>
+    <canvas id="road" aria-label="Overhead view at a fixed metre scale. Riders are drawn as overhead cyclists (or chevrons, as in the NetLogo model), all the same size; hover a rider for its MSO, status and details."></canvas>
+    <div class="viewbar playrow">
+      <label>Playback <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+    </div>
+    <div class="viewbar">
+      <label>Zoom <input id="zoom" type="range" min="3" max="30" step="1" value="12"><output id="zoomOut"></output></label>
+      <label>Colour <select id="colorBy"><option value="pcr" selected>PCR thresholds (d, 1)</option><option value="pcrq">PCR Scratch quantiles (0.488, 0.738, 1)</option><option value="effort">Power / MSO (instantaneous)</option><option value="single">Single colour</option><option value="group">Group</option><option value="rider">Rider (NetLogo colours)</option></select></label>
+      <label>Riders as <select id="riderShape"><option value="cyclist" selected>Cyclists (overhead)</option><option value="chevron">Chevrons (as in NetLogo)</option><option value="disc">Discs</option></select></label>
+      <label class="check"><input type="checkbox" id="sizeMso"> Size by MSO</label>
+      <label>MSO labels <select id="labelBy"><option value="none" selected>Off (hover a rider)</option><option value="mso">On</option><option value="id">Show rider numbers instead</option></select></label>
+      <label class="check"><input type="checkbox" id="trails" checked> Trails</label>
+      <label class="check"><input type="checkbox" id="dark" checked> Dark view</label>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="overhead">
+      <div class="plothead"><span class="eyebrow">WHOLE FIELD</span><span>Distance behind the leader · click a group to follow it</span></div>
+      <canvas id="field" aria-label="Whole field strip showing groups and gaps"></canvas>
+    </div>
+    <div class="transport">
+      <button id="play">Pause</button>
+      <button id="reset" class="secondary">Reset experiment</button>
+      <label>Follow <select id="follow"><option value="0">Lead group</option></select></label>
+    </div>
+    <p class="sampleinfo" id="sampleInfo">18 riders (MSOs drawn from the Scratch-race field of the NetLogo model) · 35 km/h on the flat · urge to move up at its maximum (3) · tactical waiting off · fixed random seed 2026, so every play is the same three minutes · <b id="sampleClock">0:00 / 3:00</b></p>
+    <p id="explanation" class="explanation"></p>
+    <div class="experiments">
+  <p class="eyebrow">TRY AN EXPERIMENT · applied to the race in progress</p>
+  <div>
+    <button data-preset="rhythm"><b>Find a rhythm</b><span>34 km/h: compact, riders exchange places. Click again to undo</span></button>
+    <button data-preset="stretch"><b>Stretch at threshold</b><span>Ramp 34 → 42 km/h: width falls, passing stops, the line forms. Click again to undo</span></button>
+    <button data-preset="shed"><b>Shed the weak</b><span>Wide capacity spread at 45 km/h: drops and sub-pelotons. Click again to undo</span></button>
+    <button data-preset="cycle"><b>Surge, then ease</b><span>34 → 42 km/h, hold, ease: S then Sf. Click again to undo</span></button>
+    <button data-preset="climb"><b>Climb 2% hill</b><span>38 km/h uphill: demand jumps. Click again to return to the flat</span></button>
+    <button data-preset="fluctuate" id="fluctBtn"><b>Random fluctuations</b><span>25–54 km/h: the faster, the sooner it changes, mostly easing, sometimes stepping up. Click again to stop and return to the earlier pace</span></button>
+  </div>
+  <p id="scenario" aria-live="polite">Free exploration · adjust any control.</p>
+</div>
+    <div class="metrics">
+  <article><span>ENERGETIC COUPLING</span><strong id="pcr">—</strong><h3>PCR</h3><p>Mean of P<sub>front</sub> × d / MSO<sub>i</sub> (Eq. 4); basis set in the controls. <span id="pacePcr"></span></p></article>
+  <article><span>POSITIONAL REORDERING</span><strong id="cx">—</strong><h3>Cx*</h3><p>1 + ln(1 + X × 12/N). No positional changes gives 1.</p></article>
+  <article><span>COUPLED INDEX</span><strong id="cxp">—</strong><h3>CxP*</h3><p>PCR × Cx*. A dimensionless index, not watts.</p></article>
+  <article><span>PHASE (SECTION 2.8)</span><strong id="phase">—</strong><h3 id="phaseName">Paper's rule</h3><p id="phaseNote">Scratch-standardised thresholds with ΔPCR direction; labels lag 2 s for the centred smoothing.</p></article>
+</div>
+    <div class="metrics second">
+  <article><span>SEPARATION</span><strong id="groups">—</strong><h3>Groups</h3><p id="groupsNote">Gaps over 6 m (out of draft) split groups.</p></article>
+  <article><span>STRETCH</span><strong id="shape">—</strong><h3>Lead group length × width</h3><p id="singleNote">Share riding in single file.</p></article>
+  <article><span>PASSING THRESHOLD</span><strong id="locked">—</strong><h3>Cannot pass</h3><p>Lead-group riders who lack the capacity to move up into the wind.</p></article>
+  <article><span>DIRECTION OF CHANGE</span><strong id="delta">—</strong><h3>ΔPCR</h3><p>How much group PCR changed in the last second. Positive: effort rising; negative: easing.</p></article>
+</div>
+    <div class="grouphases">
+  <div class="plothead"><h2>Phase by group</h2><span>Each sub-group is labelled on its own (Section 2.8 thresholds; direction-free, since a group's PCR series breaks when riders join or leave)</span></div>
+  <div id="groupCards" class="gcards"></div>
+</div>
+  </div>
+
+  <aside>
+    <p class="eyebrow">SET THE CONDITIONS</p>
+    <label class="slider">Riders <output id="countOut"></output><input id="count" type="range" min="6" max="100" step="1" value="18"></label>
+    <p>Peloton size. Changing it restarts the run.</p>
+    <label class="slider">Pace <output id="paceOut"></output><input id="pace" type="range" min="25" max="60" step="0.5" value="35"></label>
+    <p id="paceNote">Speed requested at the front.</p>
+    <label class="slider">Grade <output id="gradeOut"></output><input id="grade" type="range" min="-2" max="8" step="0.5" value="0"></label>
+    <p>Adds gravitational power (Eqs. 1–2). The paper's simulations used 0 % and 2 %.</p>
+    <label class="slider">Drafting coefficient, d <output id="draftOut"></output><input id="draft" type="range" min="0.45" max="1" step="0.01" value="0.62"></label>
+    <label class="check" title="At easy paces the bunch tends to hold position until someone makes a move; a move sets off a burst of reshuffling, which then dies away."><input type="checkbox" id="lull"> Tactical waiting (positions lock at easy pace until someone moves)</label>
+    <label class="field">After a pull, rejoin
+      <select id="rejoin"><option value="auto" selected>Near the front when below threshold</option><option value="front">Near the front always</option><option value="back">At the back (paceline)</option></select>
+    </label>
+    <p>Riders swinging off slip into a free sheltered slot within the first 10 riders. In a tight line at threshold there is rarely room, and forcing riders in can drop those behind, so by default they drift further back there.</p>
+    <label class="field">PCR basis
+      <select id="pcrBasis"><option value="scheduled" selected>Default pace (as in NetLogo)</option><option value="front">Front rider's actual speed (Eq. 4)</option></select>
+    </label>
+    <p>As in the NetLogo code, P<sub>front</sub> is the power to ride the default pace (the Pace slider, or an experiment's schedule), and d is fixed: riders who cannot hold the pace show PCR &gt; 1. Alternatively, use the lead group's front rider's actual speed.</p>
+    <p class="note"><b>How the stretched phase (S, Sf) is identified.</b> By the paper's rules (low positional complexity at high PCR), plus one check: a lead group riding mostly single file counts as stretched. Details in the model notes.</p>
+    <label class="slider">Urge to move up <output id="urgeOut"></output><input id="urge" type="range" min="0" max="3" step="0.1" value="3"></label>
+    <p>How often riders who are able to move up actually try. Higher increases the urge, relative to each rider's capacity to accelerate and pass; 0 means nobody moves up. Details in the model notes.</p>
+
+    <p class="eyebrow sub">RIDER CAPACITIES · changes reset the run</p>
+    <label class="field">MSO source
+      <select id="msoMode">
+        <option value="pool">Scratch-race MSOs from the NetLogo model</option>
+        <option value="span">Random between the current riders' min and max MSO</option>
+        <option value="range">Realistic range for a rider category</option>
+        <option value="even">Even spread around a centre</option>
+        <option value="custom">Custom list</option>
+      </select>
+    </label>
+    <div id="rangeBox" hidden>
+      <label class="field">Category
+        <select id="rangePreset">
+          <option value="180,260">Recreational / club riders (180–260 W)</option>
+          <option value="220,300">Junior / U19 racers (220–300 W)</option>
+          <option value="240,330">Amateur racers, masters (240–330 W)</option>
+          <option value="260,350" selected>National-level women (260–350 W)</option>
+          <option value="320,420">National-level men (320–420 W)</option>
+          <option value="390,480">Professional / WorldTour men (390–480 W)</option>
+        </select>
+      </label>
+      <label class="field inline">Min <input id="rangeLo" type="number" min="80" max="700" step="5" value="260"> Max <input id="rangeHi" type="number" min="80" max="700" step="5" value="350"> W</label>
+      <p>Approximate sustainable outputs for efforts of roughly 10–20 min, for illustration (from typical power-profile levels). Riders are drawn uniformly at random within the range (fresh on each reset). The model's rider + bike mass stays 75 kg, which matters on grades.</p>
+    </div>
+    <div id="spanBox" hidden>
+      <label class="field inline">Min <input id="spanLo" type="number" min="80" max="700" step="1" value="215"> Max <input id="spanHi" type="number" min="80" max="700" step="1" value="337"> W</label>
+      <p>Each rider's MSO is drawn uniformly at random between Min and Max, fresh on each reset. Choosing this option fills Min and Max from the riders currently on the road (215–337 W for the NetLogo Scratch MSOs); edit them to widen or narrow the range.</p>
+    </div>
+    <div id="evenBox" hidden>
+      <label class="slider">Centre MSO <output id="centreOut"></output><input id="centre" type="range" min="180" max="420" step="5" value="300"></label>
+      <label class="slider">Capacity spread <output id="spreadOut"></output><input id="spread" type="range" min="0" max="40" step="1" value="20"></label>
+    </div>
+    <div id="customBox" hidden>
+      <label class="field">MSO values (W)<textarea id="custom" rows="3" spellcheck="false">250, 251, 283, 290, 216, 323, 337, 215, 247, 262, 282, 255</textarea></label>
+    </div>
+    <p id="poolNote">The 12 Scratch-race MSOs from the NetLogo model (215–337 W, mean 268 W). Riders are drawn with replacement unless the count is 12, as in the paper's simulations.</p>
+  </aside>
+</section>
+
+
+
+
+
+<section class="sound" aria-label="Hear the braid: the live peloton as music">
+  <div class="plothead"><h2>Hear the braid</h2><span>The live peloton translated into music, after the braid-complexity mapping</span></div>
+  <div class="soundgrid">
+    <div class="soundctl">
+      <button id="sndToggle">Turn sound on</button>
+      <label class="slider">Volume <input id="sndVol" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+      <label class="slider">Instrument <select id="sndInstr"><option value="guitar" selected>Classical guitar</option><option value="bells">Bells and pad</option></select></label>
+      <label class="slider">Smoothing <select id="sndSmooth"><option value="off">Off: every pass</option><option value="gentle">Gentle: notes at least 0.25 s</option><option value="strong" selected>Strong: notes at least 0.5 s</option></select></label>
+      <label class="slider">Upper voice <select id="sndUpper"><option value="off">Off</option><option value="piccolo" selected>Piccolo (held)</option><option value="whistle">Whistle (held)</option></select></label>
+      <label class="slider">Whistle lines <select id="sndSplit"><option value="middle" selected>2 lines: front half / back half</option><option value="seg3">3 lines: thirds of the braid staff</option><option value="seg4">4 lines: quarters of the braid staff</option><option value="quad">4 lines: front/back half × upper/lower side</option><option value="strands">One line per rider (each braid strand)</option><option value="octave">2 lines split at D5 (top octave / below)</option></select></label>
+      <label class="slider">Lower voice <select id="sndLower"><option value="off">Off</option><option value="piccolo">Piccolo (held)</option><option value="whistle" selected>Whistle (held)</option></select></label>
+      <label class="check"><input type="checkbox" id="sndOrn" checked> Whistle ornaments from the pass (cut ▲, tap ▼, roll)</label>
+      <label class="check"><input type="checkbox" id="sndBreath" checked> Whistle breath from effort and wind</label>
+      <label class="check"><input type="checkbox" id="sndGroups" checked> One whistle per group that splits off</label>
+      <label class="check"><input type="checkbox" id="sndDrift" checked> Held notes step with the rider’s position</label>
+      <label class="check"><input type="checkbox" id="sndCross"> Plucked notes for crossings (guitar or bells)</label>
+      <label class="check"><input type="checkbox" id="sndPad"> Formation chord on the Cx* beat</label>
+      <label class="check"><input type="checkbox" id="sndDrum"> Drum beat from PCR</label>
+      <label class="check"><input type="checkbox" id="sndGong"> Chord or gong on phase change</label>
+      <span class="sndgroup">Rhythm and dynamics</span>
+      <label class="slider">Note length <select id="sndLen"><option value="gap" selected>Gap to the next overtake</option><option value="even">Even and short (silence between passes)</option><option value="ring">Let each note ring</option></select></label>
+      <label class="check"><input type="checkbox" id="sndEffort" checked> Loudness = rider’s effort (power ÷ MSO)</label>
+      <label class="check"><input type="checkbox" id="sndDraft" checked> Brightness = exposure to the wind</label>
+      <label class="check"><input type="checkbox" id="sndCause" checked> Sound accelerating ▲ and decelerating ▼ passes differently</label>
+      <label class="slider">Feature a rider <select id="sndSolo"><option value="-1">Everyone equally</option></select></label>
+      <p class="sndnow" id="sndWinds"></p>
+      <p class="sndnow" id="sndCauseShare"></p>
+      <p class="sndnow">Mode: <b id="sndMode">Ionian (major)</b><br><span id="sndReadout"></span></p>
+    </div>
+    <div class="soundview">
+      <canvas id="sndScore" aria-label="Scrolling score of the last 30 simulated seconds: formation chord as bars, overtakes as notes labelled with their braid generator"></canvas>
+      <p class="sndword">Last 30 simulated seconds. Bars: the formation chord. Notes: overtakes, ● passing on the left (σ), ■ on the right (σ⁻¹), coloured by rider; ▲ accelerating, ▼ decelerating; larger = more effort, fainter = more sheltered. Lines: the whistles (upper red, lower blue, groups grey).</p>
+      <p class="sndword" hidden><code id="sndWord"></code></p>
+      
+    </div>
+  </div>
+  <details><summary>How the peloton becomes music</summary>
+    <p><b>A wind section.</b> By default the peloton is played by held wind instruments, each one a line of melody. Every overtake hands a line a new note, and the line holds that note until its next pass, so the bunch is heard as a few voices singing together rather than as separate plucks. Under <i>Whistle lines</i> the riders' places, front first, are shared out among the lines, and each line has its own instrument and register, as in a wind section:</p>
+    <ul>
+      <li><b>2 lines</b> (front half / back half): piccolo for the front half of the bunch, whistle for the back half.</li>
+      <li><b>3 lines</b> (thirds): piccolo for the front third, whistle for the middle third, bass recorder for the back third.</li>
+      <li><b>4 lines</b> (quarters, or front/back × upper/lower): piccolo, whistle, clarinet and bass recorder, front to back.</li>
+      <li><b>One line per rider</b>: every strand of the braid is its own whistle, holding its rider's place.</li>
+    </ul>
+    <p>The guitar (or bells) and the drums are off by default and can be added; they are described at the end.</p>
+    <p><b>Crossings are notes.</b> Riders are kept in longitudinal order, front first. An overtake is an exchange of neighbouring places, a braid generator: σ<sub>k</sub> when the passer goes by on the passed rider's left (the upper side of the road view), σ<sub>k</sub><sup>−1</sup> on its right, where k is the place counted from the front. A pass counts once the passer is 0.3 m ahead, so riders level with each other do not flicker, and sideways shuffling within the bunch never changes a note. The pass is sounded by the line that owns place k, which moves to the passer's new note. In the score, circles are left-hand passes and squares right-hand passes, coloured by rider, and each wind line is drawn as a stepped line through its held notes.</p>
+    <p><b>Shape is harmony.</b> A rider's pitch is its place in the line plus the open road ahead of it, in the current mode, with the front rider highest (D6). Each place is a third lower (two scale degrees; one degree in fields of more than 14), so the whole bunch spans a chord of stacked thirds over about three octaves. Each 2.5 m of open road between a rider and the one ahead (beyond a bike length) adds one more degree, up to an octave per gap, so a gap breaks the stack and a dropped group sits an octave or more below. The front of the bunch therefore sings high and the back low, and the lines' instruments follow that order.</p>
+    <p><b>The instruments.</b> All are synthesised in the browser. The <i>piccolo</i> plays an octave above the written note, bright, with vibrato. The <i>whistle</i> is purer and breathier, at written pitch; as the second line, notes below D4 move up an octave, as on a low whistle. The <i>clarinet</i> (4 lines) has the odd harmonics of a real clarinet, dark and hollow, from its low chalumeau register (D3–B♭5), with no vibrato. The <i>bass recorder</i>, always the last line (the back of the bunch), is voiced in the contrabass recorder's range (F2–A3): a soft, almost pure tone with a puff of air (the chiff) at the start of each tongued note and no vibrato, carrying the bass line. Any note outside an instrument's range moves by octaves into it. Each line is panned across the stereo field, from the front of the bunch on the right to the back on the left. The Upper voice and Lower voice settings choose the instruments of the first two lines (piccolo or whistle, or Off).</p>
+    <p><b>Lines and splits.</b> With 2 lines the bunch is split at its middle place, so both lines change about equally often (or, as an alternative, at D5: the top octave against everything below). With 3 or 4 lines the places are split into equal segments, each line holding the note of the latest pass in its segment. With front/back × upper/lower there are four lines: the front or back half of the places, crossed with the upper or lower side of the bunch as seen in the road view (the passer's position across the road against the middle of its group), so the same place sounds in a different line depending on which side of the bunch the pass happens. With one line per rider every pass moves two lines at once, the passer stepping up and the passed rider stepping down, a voice exchange, so the whole braid is heard as counterpoint. When a group splits off, passes inside it get a whistle of their own, panned apart, so a breakaway or a dropped group is heard as a separate line; it fades when the group rejoins.</p>
+    <p><b>Ornaments and breath.</b> Ornaments follow how each pass happened, in the manner of Irish whistle playing: an accelerating pass lands with a cut (a flick to the grace note above), a decelerating one with a tap (a flick below), and a burst of three or more passes on one line within 0.6 simulated seconds becomes a roll. Every new note is tongued. Breath follows the rider who set the held note, live, every simulated second: its effort (power ÷ MSO) sets the loudness, the harder it works the brighter the tone, and above 85 % of its MSO a whistle or the bass recorder overblows into its upper octave, as when blown hard. The more exposed that rider is to the wind (the drafting coefficient, about 0.62 fully sheltered, 1 in the wind), the more breath noise.</p>
+    <p><b>Accelerating and decelerating passes.</b> An overtake can happen because the rider behind speeds up (an attack, a bridge, moving up) or because the rider in front slows down (a leader swinging off after a pull, a rider fading because the pace is above its MSO). At each overtake both riders' speeds are compared with the mean speed of the passer's group: if the passer is faster than the group by more than the passed rider is slower, the pass is acceleration-driven (▲ in the score, a cut on the whistle); otherwise it is deceleration-driven (▼, a tap). The panel shows the share of each over the last 60 simulated seconds.</p>
+    <p><b>Drift.</b> While a line holds a note, the note can follow the position of the rider who set it, measured as its place plus the open road around it: when the rider drops back from the riders ahead by a full step (with a margin, so it cannot flicker), the line moves cleanly down one note of the mode, and closing up moves it up, by up to two notes either way. Each drift note is held steady until the next crossing or the next full step. The panel names each line's current note and rider (↗ or ↘ after a drift).</p>
+    <p><b>Smoothing.</b> When passes come faster than a line can sing them, Smoothing gives each line a shortest note: 0.25 s with Gentle, 0.5 s with Strong (the default). A pass that arrives sooner is not sounded at once: the line finishes its note, then slurs (a short glide, no new attack and no ornament) to the latest note it was given, so a flurry of passes becomes one smooth move to where the riders ended up. The score still records every pass, and drift steps wait in the same way. Choose Off to hear every pass.</p>
+    <p><b>Rhythm.</b> Each overtake sounds at the moment it happens, so the peloton plays its own rhythm: lines move in bursts while the bunch mixes and hold long notes while it rides in line. A rotating paceline is a periodic braid and is heard as a repeating figure; convective mixing never quite repeats.</p>
+    <p><b>Phase is mode.</b> The scale the lines play in follows the paper's phase: collective acceleration Lydian, compact-static Ionian, compact-convective low output Mixolydian, high output Dorian, collective deceleration Aeolian, stretched Phrygian, stretched-fatigued Locrian, decoupled whole tone. When the phase changes, the next notes are in the new mode.</p>
+    <p><b>Optional sounds.</b> <i>Plucked notes for crossings</i> adds a classical guitar (synthesised as a plucked string, the Karplus–Strong method, C2–E6) or bells: the passer's note is a firm pluck and the passed rider answers softly, from the left for σ and the right for σ⁻¹; with the wind lines on, the guitar plays only the passes no line takes. Under Note length each pluck can ring until the next overtake, be even and short (0.3 s, leaving silence between passes), or ring and fade naturally. <i>Formation chord on the Cx* beat</i> strums the whole bunch's chord on a beat set by Cx*: every 4 simulated seconds when the order is not mixing (Cx* = 1), twice as often for every two-thirds rise in Cx*, down to every half second at Cx* ≥ 3; PCR sets how hard it is strummed, up to a quick rasgueado above 0.738. <i>Drum beat from PCR</i> keeps time like a heart rate under effort, at 60 + 120 × PCR beats per minute, busier at the paper's thresholds (0.488, 0.738) and with a crash cymbal each bar above PCR 1. <i>Chord or gong on phase change</i> marks each change of phase.</p>
+  </details>
+</section>
+
+
+
+<section class="plots">
+  <article>
+    <div class="plothead"><h2>Watch the braid</h2><span>Last 60 simulated seconds</span></div>
+    <canvas id="braid" aria-label="Positional history of each rider with the phase label ribbon beneath"></canvas>
+    <p>Strands follow each rider's longitudinal rank; crossings are overtakes. The ribbon underneath shows the paper's phase label for each second.</p>
+  </article>
+  <article>
+    <div class="plothead"><h2>Trace the collective state</h2><label class="plotsel">PCR × Cx* · show <select id="phaseWindow"><option value="60" selected>Last minute</option><option value="300">Last 5 minutes</option><option value="all">Whole run</option></select></label></div>
+    <canvas id="phasePlot" aria-label="Phase-plane trajectory of PCR against Cx*, coloured by phase"></canvas>
+    <p>Dashed lines: the paper's Scratch-reference quantiles (PCR 0.488 / 0.738; Cx* 1.693 / 2.099). Dotted: PCR = d and PCR = 1. Points are coloured by phase, one per labelled second, fading with age; the ringed point is the latest. Choose the last minute, the last 5 minutes or the whole run.</p>
+  </article>
+  <article class="wide">
+    <div class="plothead"><h2>Stretch and splits</h2><span>Last 180 simulated seconds</span></div>
+    <canvas id="stretch" aria-label="Lead group length and width over time, with group count"></canvas>
+    <p>Lead-group length rises and width falls as riders queue on wheels. Shaded bands mark seconds when the field was split; the darker the band, the more groups.</p>
+  </article>
+</section>
+
+<section class="occupancy">
+  <div class="plothead"><h2>Phase occupancy</h2><span id="occNote">Share of non-transitional labelled seconds, as in the paper.</span></div>
+  <div id="occBars" class="occ"></div>
+</section>
+
+<section class="rider-panel">
+  <div class="plothead"><h2>Groups and race log</h2><button id="groupCsv" class="secondary">Export group history</button></div>
+  <div class="two">
+    <div class="table-scroll short"><table><caption>Current groups</caption><thead><tr><th scope="col">Group</th><th scope="col">Riders</th><th scope="col">Gap</th><th scope="col">Speed</th><th scope="col">Length × width</th><th scope="col">Single file</th><th scope="col">PCR</th><th scope="col">Cx*</th><th scope="col">CxP*</th><th scope="col">State*</th></tr></thead><tbody id="groupRows"></tbody></table></div>
+    <div class="log"><h3>Race log</h3><ol id="log" reversed></ol></div>
+  </div>
+  <p>*Sub-group state uses the paper's thresholds without the direction term, because a group's ΔPCR series breaks whenever riders join or leave it.</p>
+</section>
+
+<section class="rider-panel">
+  <div class="plothead"><h2>Meet the riders</h2><span><button id="riderCsv" class="secondary">Export rider data</button> <button id="csv" class="secondary">Export group observations</button></span></div>
+  <p>MSO is maximal sustainable output, fixed within a run. Thresholds are speeds on the current grade: passing threshold (exposed, with a 0.8 m/s margin) and sheltered limit (ideal wheel at d). Readings update every simulated second.</p>
+  <div class="table-scroll"><table><caption>Individual capacity, status and coupling</caption><thead><tr><th scope="col">Cyclist</th><th scope="col">MSO (watts)</th><th scope="col">Group</th><th scope="col">Status</th><th scope="col">Speed</th><th scope="col">Power / MSO</th><th scope="col">Drafting d</th><th scope="col">PCR</th><th scope="col">Pass ≤</th><th scope="col">Sheltered ≤</th></tr></thead><tbody id="riderRows"></tbody></table></div>
+  <p id="riderSummary"></p>
+</section>
+
+<section class="reading">
+  <p class="eyebrow">WHAT TO LOOK FOR</p>
+  <h2>A formation is only part of the story.</h2>
+  <div>
+    <p><b>Below the passing threshold, the group mixes.</b> Riders with spare exposed capacity move up the flanks while the front rider swings off and drifts back: convective reordering and high Cx*.</p>
+    <p><b>At threshold, the line forms.</b> When moving up into the wind would exceed a rider's capacity, they stay on the wheel. Riders seek a free wheel rather than ride abreast, so the group narrows and lengthens and Cx* falls: the stretched phase, S.</p>
+    <p><b>Past the sheltered limit, the group breaks.</b> A rider who cannot hold the wheel lets a gap open. With wheel-spacing drafting the gap costs shelter, so it grows. Riders stuck behind, unable to come round, form a sub-peloton that may reorganise, chase or fragment.</p>
+  </div>
+</section>
+
+<section id="method">
+  <p class="eyebrow">MODEL NOTES & SOURCE</p>
+  <h2>Grounded in the paper. Simplified for exploration.</h2>
+  <details open><summary>What is measured?</summary>
+    <p>Every simulated second, each rider's local ahead-count is recorded: another rider is ahead if more than 1 m forward and less than 1 m away laterally. As in the authors' NetLogo code, X is the number of riders whose ahead-count changed since the previous second. X* = X × 12/N, Cx* = 1 + ln(1 + X*), CxP* = PCR × Cx*. Group PCR is the mean of PCR<sub>i</sub> = P<sub>front</sub> × d / MSO<sub>i</sub> with a fixed d. Normally P<sub>front</sub> is the power to ride the default pace, as in the authors' NetLogo code (where the pace follows a schedule); optionally, the lead group's front rider's actual speed.</p>
+    <p>Phase labels follow Section 2.8: PCR is smoothed with a 5-tick centred mean; ΔPCR is its first difference; ε = 0.10 × sd(ΔPCR) over the run so far; then, in order, PCR &gt; 1 → Dcp; high Cx* with acceleration/deceleration → Da/Dd; low Cx* → S, Sf (decelerating, mid PCR) or Cs; high Cx* → Cch or Ccl; otherwise Transitional. Thresholds are the paper's Scratch-reference values. Because the paper calibrated these on a 12-rider empirical race, labels for very different settings should be read cautiously.</p>
+    <p><b>Direction of change (ΔPCR).</b> ΔPCR is how much the group PCR changed from one second to the next. Positive means effort is rising (the pace is going up, or the road is steeper); negative means it is easing. The paper uses it to tell phases apart that look the same in PCR and Cx* alone: with a lot of reshuffling, a rising PCR gives Da (surging) and a falling one Dd (easing off); a strung-out line whose PCR is falling through the middle range gives Sf (strung out and tiring) rather than S. Because PCR flickers from second to second, the label uses a smoothed ΔPCR: PCR is first averaged over 5 s centred on each second (so labels appear 2 s late), and a change counts as rising or falling only if it is larger than ε, one tenth of the typical size of ΔPCR so far in the run (its standard deviation). Smaller changes count as steady. The ΔPCR card shows the raw one-second change.</p>
+    <p><b>How the stretched phase (S, Sf) is identified.</b> The paper defines S by PCR and Cx* alone: Cx* at most 1.693 and PCR at least 0.738 (Section 2.8). In words, it describes S as a single-file or elongated formation. The lab adds one check on the formation itself. When the lead group is stretched and its PCR is above 0.488, the peloton is labelled S, even if some reshuffling keeps Cx* above 1.693. If the lead group's PCR is below 0.738 and PCR is falling, the label is Sf instead. A group counts as stretched when its longest single-file line holds at least 4 riders and at least 40% of the group. In a single-file line, each rider is directly behind the one ahead: no more than 0.5 m to the side, no more than 3 m back, and with nobody alongside. Riders swinging off after a pull are not counted.</p>
+  </details>
+  <details><summary>How do the cyclists move?</summary>
+    <p><b>Relation to the NetLogo model.</b> This browser model is written from scratch rather than ported line by line, but it is largely based on the authors' NetLogo model. These follow it closely: the PCR (peloton convergence ratio: the power the front rider needs × d ÷ a rider's MSO, its maximal sustainable output) and the braid-complexity measures: ahead-counts (how many riders each rider has ahead of it), X (how many riders' ahead-counts changed in the last second), Cx* (positional complexity, 1 + ln(1 + 12X/N), normalised to 12 riders, where N is the number of riders) and CxP* (PCR × Cx*). Also the power parameters, PCR from the default pace with a fixed d (the drafting coefficient: the share of exposed power a sheltered rider needs), Olds drafting with NetLogo's draft cones, and its cohesion and separation rules. Riders here have a bike length, momentum and an energy budget, and the rules below for pulling, moving up, passing, gap closing and tactical waiting are this model's own. The authors adjusted them while comparing the model with the NetLogo model and with what is seen in races.</p>
+    <p><b>Power and shelter.</b> Power to ride exposed at speed v is ½ρC<sub>d</sub>A v³ + C<sub>rr</sub>mg cosθ v + mg sinθ v, with the NetLogo parameters reported in the paper: drag area C<sub>d</sub>A 0.32 m², rolling-resistance coefficient C<sub>rr</sub> 0.004, air density ρ 1.226 kg/m³, rider and bike mass m 75 kg, gravity g, road gradient angle θ, and no wind. A sheltered rider needs d times that power. Shelter follows NetLogo's <i>calculate-draft</i>. If more than one rider is ahead within the draft zone in a 60° cone, d follows Olds' formula (the paper's Eq. 5, d as a function of the wheel gap; intercept set by the d slider) from the nearest of them. Otherwise d comes from the nearest rider in a 10° cone, and if there is none, d = 1. Olds' spacing is the wheel gap, because riders here have a bike length; NetLogo's turtles are points.</p>
+    <p><b>Cohesion, separation and the middle of the road.</b> As in NetLogo, each rider is pulled toward the mean position of the riders within 20 m in a 140° cone ahead: 0.11 per second along the road, 0.07 across it. It is pushed away from riders within 1.5 m in a 240° cone, at 0.05 m/s per neighbour (the mean of NetLogo's random factor, without the noise). The forward pull is limited to 0.33 m/s per metre of room ahead, to the wheel followed and to the wheel in the rider's own lane, because speeding up here costs power. Every rider also drifts toward the middle of the road at 0.02 m/s, except when passing on the outside. A rider never drifts into the line directly behind a rider just ahead, and these lateral drifts pause during a lull (a quiet spell of tactical waiting, below).</p>
+    <p><b>Drafting and gap closing.</b> Everyone wants to draft. A rider in the wind steers to within 0.15 m of its wheel's line, inside the 10° draft cone. A rider who already has shelter holds its line. A rider counts as losing a wheel when a gap of more than 2 m keeps opening for 1 s. Riders behind react as soon as they see a gap opening ahead of their wheel: they come round and close it if they can do so within MSO in the wind, otherwise they stay behind and go with it. Riders are limited by MSO alone, as in the paper: a rider following in the group can keep up and close small gaps whenever its PCR at the speed needed (with ideal shelter, d) is 1 or less; one whose PCR is above 1 cannot hold even an ideal wheel and drifts off. The brief extra effort of speeding up is not charged, just as the NetLogo model moves riders at no cost. There is no anaerobic reserve (W′). A trailing group chases the group ahead. Within 80 m its leader rides hard to bridge, at the tail speed + 0.4 × gap (1–3 m/s faster), as far as its power allows. Further back it chases in an organised way, at any distance, as long as it has the capacity: its chase speed must be above the speed of the group ahead. The chase speed is what its stronger half can hold sharing the front (each spending 1/k of the time exposed), but no faster than its weakest member can follow in shelter. While chasing, riders take 8–12 s turns. Groups separate when a wheel gap exceeds 6 m for 2 s, and rejoin under 3 m.</p>
+    <p><b>Pulls.</b> Each group's front rider aims for the requested pace for 15–30 s, up to three times longer during a lull, holding the pace even if the exposed power is above its MSO: as in the paper, P<sub>front</sub> is the power of the set pace and MSO limits the sheltered riders. A rider over its MSO at the front takes a shorter turn, shrinking with the square of MSO / front power (never under 5 s), so strong riders drive for longer. It then swings off into a free lane about 1.3 m to the side, easing off as it goes, and drifts back. Below threshold it slips into a free sheltered slot within the first 10 riders; at threshold it drifts further back (see "After a pull, rejoin").</p>
+    <p><b>Urge to move up.</b> The Urge slider only sets how often a rider who is able to move up actually tries. This rule is not discussed in the paper; it is part of this model's own movement rules. A rider's chance of starting a move each second is 0.5 × urge × (a + b) × lull factor (the tactical-waiting damping, below). In this formula, a = (0.25 + 0.6 × its rank from the front, 0 to 1) × its capacity, and b adds up to 0.6 for a rider in the back third, however weak, as long as it has some capacity (defined under Moving up). At the default 1.2, a rider at the back with full capacity tries about every 1.2 s once it has room; at 0.3 it tries about every 5 s; at 0, nobody moves up. Whether a rider is able to move up (room to step out, capacity, the passing rule) does not depend on the slider. With tactical waiting on, quiet spells limit moves more than the urge does. In 16-rider runs at 32 km/h, moves per rider per minute rise from about 0.6 at urge 0.3 to 1.6 at urge 3 (1.6 to 3.8 without tactical waiting).</p>
+    <p><b>Moving up.</b> A rider's <i>capacity</i> runs from 1 at compact-static speeds (its ideal sheltered PCR<sub>i</sub>, the rider's own PCR when sheltered at the group's speed, ≤ 0.488) to 0 at PCR<sub>i</sub> = d. It sets how many riders the rider may pass in the wind before tucking in: up to 10, none at PCR<sub>i</sub> = d. A move needs room beside the rider to step out, toward the nearer flank if possible. A rider boxed in on both sides waits. Riding in the wind faster than the group must be sustainable (exposed power at the group's speed + 0.8 m/s ≤ MSO). Wherever a rider is close behind another who is drifting back (swinging off, easing back or losing the wheel, or, in a relaxed bunch, simply going backward), it steps out and passes that rider at once if it has room and can ride the group's speed in the wind within its MSO; otherwise it stays behind. A rider eases back only if the rider on its wheel can get round it, or after stepping aside into a free lane. A rider passing on the outside angles in gradually (at most 0.25 m/s sideways), keeping 0.8 m outside the riders it passes. It then tucks into a slot just ahead on a diagonal. A rider boxed in during a move eases off by only 0.15 m/s to slip out, and gives up after 3 s. Riders also ease back through the bunch now and then, and drift back after a pull. These, the pulls and the moves up are what produce the convective reordering.</p>
+    <p><b>Getting back in.</b> In a relaxed bunch, a rider further behind the group's head than the bunch's compact length (about 2.2 m × √N, with N the riders in the group, so about 12 m for 30 riders) is off the back; this happens after a surge or a mishap has strung the bunch out. Such riders try to get back in even if it takes them close to their threshold, while the riders at the front just hold the pace. They move up whatever the lull, with an urge that grows with how far back they are. They may pass as many riders as it takes, within MSO, and close up in their own lane when there is room, at up to 1.2 m/s above the group's speed. After a 30 s surge to 42 km/h, a 30-rider bunch back at 32 km/h closes up again within about 45 s.</p>
+    <p><b>Tactical waiting.</b> At easy pace (group PCR at pace ≤ 0.45, fading out by 0.55, about 36 km/h for the Scratch field, i.e. the riders' MSOs from the paper's Scratch-race data) a bunch tends to hold position until someone makes a move. Above that, a relaxed bunch keeps mixing. The lead group has an <i>activity</i> level that fades over about 10 s. About once every 40 s, a rider with spare capacity makes an unprompted move; this lifts activity and sets off a burst of follow-on moves, which then dies away. Moving up, easing back and the lateral drifts are scaled down when activity is low.</p>
+    <p><b>Road, starting grid and power.</b> The road is 15 m wide. Up to 30 riders start in two staggered rows, half the field in each, side by side 1.1 m apart and centred on the road; larger fields start spread across the road's whole width, in as few rows as that allows. Each rider's steady power at its speed and shelter is capped at its MSO (a group's front rider excepted during its turn), and speed changes smoothly toward the speed it aims for.</p>
+  </details>
+  <details><summary>Limits</summary>
+    <p>No wind, cornering, team tactics or calibrated fatigue physiology. Several values are teaching assumptions rather than measurements: the 0.8 m/s passing margin, pull lengths, the move-up and tactical-waiting rates, the centre-bias and angling rates, and the decision rules. The NetLogo cone and zone sizes (20 m / 140°, 1.5 m / 240°, 60° / 10°) are taken from the authors' code comments and may differ from the interface values used in particular runs. <b>Random seed.</b> Each reset draws a new random seed: a number that fixes every random choice in a run. It is not a starting position: the starting grid is always the same (two staggered rows, or more rows across the road above 30 riders). The seed decides which MSO each rider gets when MSOs are drawn at random, and so who starts where on the grid (with the 12 Scratch riders, the default, every rider's MSO is used once, in a fixed order). It also decides each rider's preferred spot across the road, pull lengths, where riders rejoin after a pull, when riders try to move up, and the pace schedule of Random fluctuations. The seed is recorded in the exports; with the same seed and settings a run is reproducible. All data are synthetic, and nothing leaves the browser until exported.</p>
+  </details>
+  <p class="citation">Based on <em>Braid Complexity and Peloton Phase Dynamics</em>, Hugh Trenchard, Daniela Rodrigues Recchia &amp; Matjaž Perc (2026). Preprint revised following initial peer review; not yet accepted. <a href="https://sportrxiv.org/index.php/server/preprint/view/1164/version/1439" target="_blank" rel="noopener">Read the preprint</a>.</p>
+</section>
+</main>
+<footer>PELOTON PHASE LAB · SAMPLE RECORDING · SOUND LAYER (sound.js) DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
+<script src="races.js?v=r2"></script>
+<script>
+(() => {
+  const key = new URLSearchParams(location.search).get('race') === 'points' ? 'points' : 'scratch', R = window.RACES[key];
+  window.REPLAY = R; window.SAMPLE = { seed: 1, end: R.places.length };
+  const $ = id => document.getElementById(id), fmt = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  { const bar = document.createElement('p'); bar.className = 'sampleinfo';
+    bar.innerHTML = 'Race: ' + ['scratch', 'points'].map(k => k === key ? `<b>${window.RACES[k].title}</b>` : `<a href="?race=${k}">${window.RACES[k].title}</a>`).join(' · ');
+    $('sampleInfo').before(bar); }
+  $('count').value = R.n; $('sndSplit').value = 'seg3'; document.title = 'Hear the braid: ' + R.title;
+  document.querySelector('header h1').textContent = 'Hear the braid: ' + R.title;
+  document.querySelector('header .deck').innerHTML = `A recorded race played as music: ${R.n} riders, each rider's place every second from video of the race, and the lap speed. Every overtake is a crossing of two strands of a braid, and every crossing is a note. Press <b>Play</b> to watch and hear it.`;
+  $('sampleInfo').innerHTML = `${R.n} riders · ${fmt(R.places.length)} of racing · lap speeds ${Math.min(...R.speed)}–${Math.max(...R.speed)} km/h · ${R.msoNote} · places and speeds are the recorded data; riders level with each other are drawn side by side, and each place is a row 2 m behind the one ahead · <b id="sampleClock"></b>`;
+})();
+</script>
+<script src="model.js?v=s1"></script>
+<script src="replay.js?v=r2"></script>
+<script src="app.js?v=r1"></script>
+<script src="sound.js?v=s1"></script>
+<script src="sample.js"></script>
+</body>
+</html>
