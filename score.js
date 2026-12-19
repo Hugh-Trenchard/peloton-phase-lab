@@ -378,7 +378,7 @@
         const key = v.slice(5);
         if (cache[key]) return load(cache[key]);
         pending = key; $('scTitle').textContent = 'Loading…'; $('scNote').textContent = ''; $('scSummary').textContent = '';
-        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261218l`;
+        const tag = document.createElement('script'); tag.src = `scores/orchestra/${encodeURIComponent(key)}.js?v=20261218m`;
         tag.onerror = () => { $('scErr').textContent = 'Could not load that score file.'; pending = null; };
         document.body.appendChild(tag); return;
       }

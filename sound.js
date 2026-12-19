@@ -331,6 +331,34 @@
     w.out.gain.cancelScheduledValues(t); w.out.gain.setTargetAtTime(g * 0.6, t, 0.006); w.out.gain.setTargetAtTime(g, t + 0.025, 0.02);
     w.m = m; windTrace.push({ t: simNow, which, m });
   }
+  // Start every line of the current Whistle lines option that is silent, on the note of the rider who leads its part
+  // of the bunch, so a line sounds as soon as it is chosen rather than waiting for its first pass.
+  function seedLines(byId) {
+    if (scoreActive || !(upperOn() || lowerOn()) || !order.length) return;
+    const split = $('sndSplit').value, N = order.length, half = Math.floor(N / 2), dm = degreeMap(byId);
+    const note = id => degMidi(dm.get(id) ?? 0);
+    const seed = (key, id, isUpper) => {
+      if (!(isUpper ? upperOn() : lowerOn()) || id === undefined) return;
+      const w = winds[key], r = byId.get(id); if (!r || (w && w.m !== null)) return;
+      windNote(key, note(id), r);
+    };
+    if (split === 'strands') { for (const id of order) seed('r' + id, id, true); return; }
+    if (split === 'middle') { seed('hi', order[0], true); seed('lo', order[half], false); return; }
+    if (split === 'octave') { seed('hi', order.find(id => note(id) >= UPPER), true); seed('lo', order.find(id => note(id) < UPPER), false); return; }
+    if (split === 'seg3' || split === 'seg4') {
+      const S = split === 'seg3' ? 3 : 4;
+      for (let i = 0; i < S; i++) { const j = order.findIndex((_, j) => Math.min(S - 1, Math.floor(Math.min(j, N - 2) * S / Math.max(1, N - 1))) === i); if (j >= 0) seed('p' + i, order[j], i === 0); }
+      return;
+    }
+    if (split === 'quad') {
+      const lead = byId.get(order[0]), mates = order.map(id => byId.get(id)).filter(r => r && lead && r.group === lead.group);
+      const midY = mates.reduce((t, r) => t + r.y, 0) / Math.max(1, mates.length);
+      [[0, true, true], [1, true, false], [2, false, true], [3, false, false]].forEach(([q, front, upperSide]) => {
+        const id = order.find((id, j) => (j < half) === front && byId.get(id) && (byId.get(id).y >= midY) === upperSide);
+        seed('q' + q, id, front);
+      });
+    }
+  }
   function windOff(which) { const w = winds[which]; if (w && w.m !== null) { windTrace.push({ t: simNow, which, m: null }); w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
   const lowerOn = () => $('sndLower').value !== 'off';
   const upperOn = () => $('sndUpper').value !== 'off';
@@ -559,10 +587,7 @@
           : k[0] === 'r' ? split === 'strands' && byId.has(+k.slice(1)) : true;
         if (!used) windOff(k);
       }
-      if (split === 'strands' && on && ctx && (upperOn() || lowerOn())) {      // every strand sounds from the start, at its place
-        const dm = degreeMap(byId);
-        for (const r of R) { const w = winds['r' + r.id]; if (!w || w.m === null) windNote('r' + r.id, degMidi(dm.get(r.id) ?? 0), r); }
-      }
+      if (on && ctx) seedLines(byId);
       for (const k of Object.keys(winds)) if (k[0] === 'g') {
         const gid = +k.slice(1);
         if (scoreActive || !(upperOn() || lowerOn()) || !$('sndGroups').checked || !present.has(gid) || gid === leadGroup) windOff(k);
@@ -697,6 +722,15 @@
     if (inited) return; inited = true;
     if (window.BraidWords) { liveWords = window.BraidWords.finder({ letters: 'sndLetters', list: 'sndWordList', count: 'sndWordCount', signs: 'sndCase' }); liveWords.reset(); }
     $('sndToggle').onclick = toggle;
+    $('sndSplit').addEventListener('change', () => {
+      if (!ctx || !on || !window.PelotonLab || !window.PelotonLab.sim()) return;
+      const R = window.PelotonLab.sim().riders, byId = new Map(R.map(r => [r.id, r])), split = $('sndSplit').value, S = split === 'seg3' ? 3 : split === 'seg4' ? 4 : 0;
+      for (const k of Object.keys(winds)) {
+        const used = k === 'hi' || k === 'lo' ? (split === 'middle' || split === 'octave') : k[0] === 'p' ? +k.slice(1) < S : k[0] === 'q' ? split === 'quad' : k[0] === 'r' ? split === 'strands' : true;
+        if (!used) windOff(k);
+      }
+      seedLines(byId);
+    });
     // changing a wind voice's instrument retunes the note it is holding at once
     [['sndUpper', 'hi'], ['sndLower', 'lo']].forEach(([id, which]) => { $(id).onchange = () => {
       const w = winds[which]; if (!ctx || !w || w.m === null) return;
