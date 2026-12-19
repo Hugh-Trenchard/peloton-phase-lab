@@ -217,7 +217,7 @@
     const fieldKeys = ['count', 'msoMode'].concat(p.set.msoMode === 'even' ? ['centre', 'spread'] : []);
     const newField = fieldKeys.some(k => k in p.set && String($(k).value) !== String(p.set[k]));
     for (const [k, v] of Object.entries(p.set)) $(k).value = v;
-    $('draft').value = 0.62; $('lull').checked = true;
+    $('draft').value = 0.62; $('lull').checked = false;
     if (newField) reset(true); else { labels(); renderLegend(); chartsDirty = true; }
     scenario = p.run ? { p, start: sim.t } : null;
     const txt = typeof p.text === 'function' ? p.text(0) : p.text;

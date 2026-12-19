@@ -31,6 +31,8 @@
  *    each line holding the latest pass in its segment), one line per rider (every braid strand a whistle holding its
  *    rider's place, so each pass moves two lines: a voice exchange), 4 lines front/back × upper/lower side of the
  *    group as seen in the road view (the passer's lateral position against its group's mean), or the D5 split.
+ *  - With 3 or 4 lines the inner lines are reeds (PeriodicWave timbres): an oboe (bright, nasal, B♭3–F6, light
+ *    vibrato) and a clarinet (odd harmonics, dark and hollow, D3–B♭5, no vibrato); effort opens their tone.
  *  - Whistle split (default: middle of the bunch): passes in the front half of the places go to the upper whistle,
  *    the back half to the lower, so both move about equally; or split at D5 (top octave / below). While a whistle
  *    holds, its note can step (up to two steps of the mode either way) with its rider's place-plus-gap position, each
@@ -238,8 +240,17 @@
   const LOW_WHISTLE = ROOT + 12;  // D4: lowest note of the lower whistle (a low whistle's range)
   const winds = {};               // 'hi' (top octave), 'lo' (below it), 'g<n>' (a group that has split off)
   let leadGroup = 0;              // the group of the front rider
-  const kindOf = which => which === 'hi' || which === 'p0' || which === 'q0' || which === 'q1' ? $('sndUpper').value : which === 'lo' || which[0] === 'p' || which[0] === 'q' ? $('sndLower').value
-    : ($('sndLower').value !== 'off' ? $('sndLower').value : $('sndUpper').value !== 'off' ? $('sndUpper').value : 'whistle');
+  // Inner lines (with 3 or 4 lines) are reeds: the oboe (bright, nasal, just below the upper whistle) and the clarinet
+  // (dark, hollow, in a lower register); the first line keeps the upper voice's instrument and the last the lower's.
+  function innerReed(which) {
+    const split = $('sndSplit').value;
+    if (split === 'seg3') return which === 'p1' ? 'oboe' : null;
+    if (split === 'seg4') return which === 'p1' ? 'oboe' : which === 'p2' ? 'clarinet' : null;
+    if (split === 'quad') return which === 'q1' ? 'oboe' : which === 'q2' ? 'clarinet' : null;
+    return null;
+  }
+  const kindOf = which => innerReed(which) || (which === 'hi' || which === 'p0' || which === 'q0' ? $('sndUpper').value : which === 'lo' || which[0] === 'p' || which[0] === 'q' ? $('sndLower').value
+    : ($('sndLower').value !== 'off' ? $('sndLower').value : $('sndUpper').value !== 'off' ? $('sndUpper').value : 'whistle'));
   function panOf(which) {
     if (which === 'hi') return 0.35; if (which === 'lo') return -0.35;
     const n = +which.slice(1);
@@ -247,6 +258,14 @@
     if (which[0] === 'q') return [-0.6, 0.6, -0.25, 0.25][n];                   // upper side (riders' left) left, lower side right
     if (which[0] === 'r') return -0.75 + 1.5 * ((n * 7) % 12) / 11;             // riders spread across the field
     return [-0.8, 0.8, -0.6, 0.6, -0.15][n % 5];
+  }
+  const waves = {};
+  function wave(kind) {          // harmonic recipes: clarinet mostly odd harmonics; oboe strong 2nd-4th, nasal
+    if (waves[kind]) return waves[kind];
+    const amps = kind === 'clarinet' ? [0, 1, 0.02, 0.75, 0.03, 0.5, 0.02, 0.14, 0.02, 0.5, 0.01, 0.12, 0.01, 0.17, 0.01, 0.05]
+      : [0, 0.55, 1, 0.85, 0.65, 0.45, 0.32, 0.22, 0.15, 0.1, 0.07, 0.05];
+    const real = new Float32Array(amps.length), imag = new Float32Array(amps);
+    return (waves[kind] = ctx.createPeriodicWave(real, imag));
   }
   function windVoice(which) {
     if (winds[which]) return winds[which];
@@ -257,12 +276,13 @@
     nz.buffer = noise(); nz.loop = true; bp.type = 'bandpass'; bp.Q.value = 9; gn.gain.value = 0.08;
     vib.frequency.value = which === 'hi' ? 5.6 : which === 'lo' ? 5.1 : 4.7 + 0.3 * (+which.slice(1) % 4); vibG.gain.value = 0;
     vib.connect(vibG); vibG.connect(o1.detune); vibG.connect(o2.detune);
-    o1.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
+    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 12000; tone.Q.value = 0.7;
+    o1.connect(tone); tone.connect(out); o2.connect(g2); g2.connect(out); nz.connect(bp); bp.connect(gn); gn.connect(out);
     out.gain.value = 0;
     p.pan.value = panOf(which);
     out.connect(p); p.connect(master); p.connect(reverb);
     [o1, o2, nz, vib].forEach(n => n.start());
-    return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, m: null, rid: null, over: false, hits: [] });
+    return (winds[which] = { o1, o2, g2, bp, gn, vibG, out, tone, inst: null, f: 440, m: null, rid: null, over: false, hits: [] });
   }
   // Breath: effort blows harder (brighter; above 85 % effort a whistle overblows into its upper octave), exposure to
   // the wind adds breath noise, and effort sets the volume. Applied at each note and again every simulated second
@@ -270,16 +290,22 @@
   const OVERBLOW = 0.85;
   function soundingMidi(which, kind, m, over) {
     let sm = kind === 'piccolo' ? m + 12 : m;
+    if (kind === 'oboe') { while (sm < 58) sm += 12; while (sm > 89) sm -= 12; return sm; }       // B♭3–F6
+    if (kind === 'clarinet') { while (sm < 50) sm += 12; while (sm > 82) sm -= 12; return sm; }   // D3–B♭5, low chalumeau
     if (!['hi', 'p0', 'q0', 'q1'].includes(which) && kind === 'whistle') while (sm < LOW_WHISTLE) sm += 12;
     return Math.min(100, sm + (over ? 12 : 0));
   }
   function breathe(w, which, r, t) {
     const kind = kindOf(which), useB = $('sndBreath').checked, e = r ? effort(r) : 0.5, x = r ? exposure(r) : 0.5;
-    const vol = (0.06 + 0.14 * ($('sndEffort').checked ? e : 0.5)) * (which === 'hi' ? 1 : which[0] === 'r' ? 0.42 : which[0] === 'p' || which[0] === 'q' ? 0.75 : 0.85);
-    const bright = kind === 'piccolo' ? (useB ? 0.12 + 0.2 * e : 0.2) : (useB ? 0.015 + 0.17 * e : 0.04);
-    const air = kind === 'piccolo' ? (useB ? 0.02 + 0.08 * x : 0.04) : (useB ? 0.04 + 0.17 * x : 0.11);
+    const reed = kind === 'oboe' || kind === 'clarinet';
+    const vol = (0.06 + 0.14 * ($('sndEffort').checked ? e : 0.5)) * (which === 'hi' ? 1 : which[0] === 'r' ? 0.42 : which[0] === 'p' || which[0] === 'q' ? 0.75 : 0.85) * (reed ? (kind === 'oboe' ? 0.5 : 0.62) : 1);
+    if (w.inst !== (reed ? kind : 'sine')) { if (reed) w.o1.setPeriodicWave(wave(kind)); else w.o1.type = 'sine'; w.inst = reed ? kind : 'sine'; }
+    const bright = reed ? 0 : kind === 'piccolo' ? (useB ? 0.12 + 0.2 * e : 0.2) : (useB ? 0.015 + 0.17 * e : 0.04);
+    const air = reed ? (useB ? 0.005 + 0.025 * x : 0.012) : kind === 'piccolo' ? (useB ? 0.02 + 0.08 * x : 0.04) : (useB ? 0.04 + 0.17 * x : 0.11);
     w.g2.gain.setTargetAtTime(bright, t, 0.12); w.gn.gain.setTargetAtTime(air, t, 0.12);
-    w.vibG.gain.setTargetAtTime(kind === 'piccolo' ? 14 : 5 + (useB ? 6 * e : 0), t, 0.4);
+    // reeds: effort opens the tone (a brighter, more cutting sound), as blowing harder does
+    w.tone.frequency.setTargetAtTime(reed ? clamp(w.f * (kind === 'oboe' ? 3 + 6 * (useB ? e : 0.5) : 2 + 5 * (useB ? e : 0.5)), 500, 9000) : 12000, t, 0.12);
+    w.vibG.gain.setTargetAtTime(kind === 'clarinet' ? 0 : kind === 'oboe' ? 9 : kind === 'piccolo' ? 14 : 5 + (useB ? 6 * e : 0), t, 0.4);
     return vol;
   }
   // Ornaments (whistle and piccolo): a cut (grace note above) for an accelerating pass, a tap (grace note below)
@@ -288,7 +314,7 @@
     const kind = kindOf(which), w = windVoice(which), t = ctx.currentTime + 0.005;
     const over = $('sndBreath').checked && kind === 'whistle' && r && effort(r) > OVERBLOW;
     const f = mtof(soundingMidi(which, kind, m, over)), first = w.m === null;
-    const vol = breathe(w, which, r, t);
+    w.f = f; const vol = breathe(w, which, r, t);
     const spd = Math.max(0.25, +((document.getElementById('speed') || {}).value) || 1);   // window of 0.6 simulated s
     w.hits = w.hits.filter(h => h > t - 0.6 / spd); w.hits.push(t);
     const orn = $('sndOrn').checked && !first ? (w.hits.length >= 3 ? 'roll' : acc === undefined ? null : acc ? 'cut' : 'tap') : null;
@@ -324,7 +350,7 @@
     }
   }
   function driftStep(which, w, m) {      // a clean, lightly tongued change to a drift note, then held
-    const kind = kindOf(which), t = ctx.currentTime + 0.005, f = mtof(soundingMidi(which, kind, m, w.over));
+    const kind = kindOf(which), t = ctx.currentTime + 0.005, f = mtof(soundingMidi(which, kind, m, w.over)); w.f = f;
     [w.o1.frequency, w.o2.frequency].forEach(p => p.cancelScheduledValues(t));
     w.o1.frequency.setTargetAtTime(f, t, 0.008); w.o2.frequency.setTargetAtTime(2 * f, t, 0.008); w.bp.frequency.setTargetAtTime(f, t, 0.01);
     const g = w.out.gain.value || 0.1;
@@ -347,7 +373,7 @@
     if (split === 'octave') { seed('hi', order.find(id => note(id) >= UPPER), true); seed('lo', order.find(id => note(id) < UPPER), false); return; }
     if (split === 'seg3' || split === 'seg4') {
       const S = split === 'seg3' ? 3 : 4;
-      for (let i = 0; i < S; i++) { const j = order.findIndex((_, j) => Math.min(S - 1, Math.floor(Math.min(j, N - 2) * S / Math.max(1, N - 1))) === i); if (j >= 0) seed('p' + i, order[j], i === 0); }
+      for (let i = 0; i < S; i++) { const j = order.findIndex((_, j) => Math.min(S - 1, Math.floor(Math.min(j, N - 2) * S / Math.max(1, N - 1))) === i); if (j >= 0) seed('p' + i, order[j], i === 0 || (!!innerReed('p' + i) && upperOn())); }
       return;
     }
     if (split === 'quad') {
@@ -355,7 +381,7 @@
       const midY = mates.reduce((t, r) => t + r.y, 0) / Math.max(1, mates.length);
       [[0, true, true], [1, true, false], [2, false, true], [3, false, false]].forEach(([q, front, upperSide]) => {
         const id = order.find((id, j) => (j < half) === front && byId.get(id) && (byId.get(id).y >= midY) === upperSide);
-        seed('q' + q, id, front);
+        seed('q' + q, id, innerReed('q' + q) ? upperOn() || lowerOn() : front);
       });
     }
   }
@@ -482,10 +508,10 @@
   const effort = r => clamp((r.P || 0) / (r.mso || 1), 0, 1.3) / 1.3;               // 0..1
   const exposure = r => clamp(((r.d === undefined ? 1 : r.d) - 0.62) / 0.38, 0, 1); // 0 sheltered .. 1 in the wind
   function crossingSound(mb, ma, left, idB, idA, k, rb, ra, acc) {
-    if (!on || !ctx || !$('sndCross').checked || scoreActive) return;
+    if (!on || !ctx || scoreActive) return;
     const now = ctx.currentTime;
     tokens = Math.min(MAX_NOTES_PER_S, tokens + (now - lastTok) * MAX_NOTES_PER_S); lastTok = now;
-    if (tokens < 1) return; tokens -= 1;
+    if (tokens < 1 && $('sndCross').checked) return; if ($('sndCross').checked) tokens -= 1;
     const solo = +$('sndSolo').value, isSolo = solo >= 0 && (idB === solo || idA === solo);
     const dim = solo >= 0 && !isSolo ? 0.25 : 1;
     const pan = (left ? -0.65 : 0.65);
@@ -501,9 +527,10 @@
     const S = split === 'seg3' ? 3 : split === 'seg4' ? 4 : 2;                             // lines over the braid staff
     const seg = Math.min(S - 1, Math.floor(k * S / Math.max(1, order.length - 1)));        // which segment of places this pass is in
     const front = split === 'quad' ? k + 1 <= Math.floor(order.length / 2) : seg === 0;
-    const taken = m => split === 'strands' ? (up || low) : byPlace ? ((up && front) || (low && !front)) : ((up && m >= UPPER) || (low && m < UPPER));
-    const P = (m, ...a) => taken(m) ? null : pluck(m, ...a);
-    const B = (m, ...a) => taken(m) ? null : bell(m, ...a);
+    const taken = m => split === 'strands' ? (up || low) : byPlace ? ((up && front) || (low && !front) || (!!innerReed(split === 'quad' ? 'q1' : 'p' + seg) && (up || low))) : ((up && m >= UPPER) || (low && m < UPPER));
+    const plucked = $('sndCross').checked;
+    const P = (m, ...a) => taken(m) || !plucked ? null : pluck(m, ...a);
+    const B = (m, ...a) => taken(m) || !plucked ? null : bell(m, ...a);
     // one line per rider: every strand of the braid is a whistle holding its rider's place; a pass moves two lines
     if ((up || low) && split === 'strands') { windNote('r' + rb.id, mb, rb, acc); windNote('r' + ra.id, ma, ra); return; }
     // a pass inside a group that has split off goes to that group's own whistle
@@ -515,9 +542,9 @@
       const mates = order.map(id => lastById.get(id)).filter(r => r && r.group === rb.group);
       const midY = mates.reduce((t, r) => t + r.y, 0) / Math.max(1, mates.length), upperSide = rb.y >= midY;
       const key = 'q' + ((front ? 0 : 2) + (upperSide ? 0 : 1));
-      if (front ? up : low) windNote(key, mb, rb, acc);
+      if (innerReed(key) ? (up || low) : front ? up : low) windNote(key, mb, rb, acc);
     } else if (byPlace) {        // 3 or 4 lines, each taking the passes in its segment of places
-      if (front ? up : low) windNote('p' + seg, mb, rb, acc);
+      if (innerReed('p' + seg) ? (up || low) : front ? up : low) windNote('p' + seg, mb, rb, acc);
     } else {                     // split at D5: the top-octave note to the upper voice, the note below it to the lower
       if (up) { const top = Math.max(mb, ma); if (top >= UPPER) windNote('hi', top, mb >= ma ? rb : ra, acc); }
       if (low) { const m = mb < UPPER ? mb : ma < UPPER ? ma : null; if (m !== null) windNote('lo', m, m === mb ? rb : ra, acc); }
@@ -573,7 +600,7 @@
     windTrace = windTrace.filter(p => p.t > sim.t - 45);
     { const names = { hi: 'upper', lo: 'lower' }, nm = m => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
       const parts = Object.entries(winds).filter(([, w]) => w.m !== null).sort(([a], [b]) => a[0] === b[0] ? (+a.slice(1) || 0) - (+b.slice(1) || 0) : a.localeCompare(b)).map(([k, w]) =>
-        `${names[k] || (k[0] === 'g' ? 'group ' + (+k.slice(1) + 1) : k[0] === 'p' ? 'line ' + (+k.slice(1) + 1) : k[0] === 'q' ? ['front-upper', 'front-lower', 'back-upper', 'back-lower'][+k.slice(1)] : 'strand ' + (+k.slice(1) + 1))} ${nm(w.m)}${Math.abs(w.drift || 0) >= 0.25 ? (w.drift > 0 ? ' ↗' : ' ↘') : ''}${w.over ? ' (overblown)' : ''}, rider ${w.rid + 1}`);
+        `${names[k] || (k[0] === 'g' ? 'group ' + (+k.slice(1) + 1) : k[0] === 'p' ? 'line ' + (+k.slice(1) + 1) : k[0] === 'q' ? ['front-upper', 'front-lower', 'back-upper', 'back-lower'][+k.slice(1)] : 'strand ' + (+k.slice(1) + 1))}${innerReed(k) ? ' (' + innerReed(k) + ')' : ''} ${nm(w.m)}${Math.abs(w.drift || 0) >= 0.25 ? (w.drift > 0 ? ' ↗' : ' ↘') : ''}${w.over ? ' (overblown)' : ''}, rider ${w.rid + 1}`);
       $('sndWinds').textContent = parts.length ? 'Whistles now: ' + parts.slice(0, 6).join(' · ') + (parts.length > 6 ? ` · and ${parts.length - 6} more` : '') : ''; }
     if (!on || !ctx) return;
     if (!upperOn() || scoreActive) ['hi', 'p0', 'q0', 'q1'].forEach(windOff);
@@ -729,6 +756,7 @@
         const used = k === 'hi' || k === 'lo' ? (split === 'middle' || split === 'octave') : k[0] === 'p' ? +k.slice(1) < S : k[0] === 'q' ? split === 'quad' : k[0] === 'r' ? split === 'strands' : true;
         if (!used) windOff(k);
       }
+      for (const k of Object.keys(winds)) { const w = winds[k]; if (w.m !== null) windNote(k, w.m, byId.get(w.rid)); }   // new instrument per line
       seedLines(byId);
     });
     // changing a wind voice's instrument retunes the note it is holding at once
