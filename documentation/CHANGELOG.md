@@ -437,3 +437,5 @@ Source paper: https://sportrxiv.org/index.php/server/preprint/view/1164/version/
 - Hear the braid: new defaults (Smoothing Strong, Upper voice piccolo, Lower voice whistle). With 3 or 4 lines the oboe is replaced: line 1 takes the upper voice, line 2 the lower voice, a third of four lines is the clarinet, and the last line (the back of the bunch) is a bass recorder in the contrabass recorder's range (F2–A3, A4 overblown under hard effort), near-pure with a chiff at each tongued note: a bass line. Changing the upper or lower voice now retunes every line that uses it.
 - Urge to move up now defaults to its maximum (3).
 - sample/: a simplified page, a fixed 3-minute recording (seed 2026) of 18 riders at 35 km/h from the usual start, urge 3: road view, whole-field strip, Hear the braid controls, note graph and explanation only. Play turns the sound on; the run stops at 3:00 and Replay starts it again.
+- "How the peloton becomes music" rewritten around the wind section (instruments per line, splits, ornaments, breath, drift, smoothing), with the guitar, chord, drums and gong described as optional sounds.
+
