@@ -29,8 +29,8 @@
  *    gets its own whistle line, panned apart, which fades when the group rejoins the front group.
  *  - Whistle split (default: middle of the bunch): passes in the front half of the places go to the upper whistle,
  *    the back half to the lower, so both move about equally; or split at D5 (top octave / below). While a whistle
- *    holds, its pitch drifts up to ±1.5 semitones with its rider's place-plus-gap position (unrounded open road), so
- *    a long hold still follows the race. The panel names each whistle's current note and rider, and the score draws
+ *    holds, its note can step (up to two steps of the mode either way) with its rider's place-plus-gap position, each
+ *    drift note sustained until the next crossing or step, so a long hold still follows the race. The panel names each whistle's current note and rider, and the score draws
  *    each whistle's line.
  *  - Drum beat (optional) from PCR, like a heart rate under effort: tempo = 60 + 120·PCR beats per minute (in real
  *    time, not scaled by playback speed); below 0.488 kick on 1 and 3 with quarter-note hi-hat; between the Scratch
@@ -292,8 +292,8 @@
     if (first) w.out.gain.setTargetAtTime(vol, t, 0.08);
     else { w.out.gain.setTargetAtTime(vol * 0.35, t, 0.008); w.out.gain.setTargetAtTime(vol, t + 0.03, 0.02); }   // tongued re-attack
     w.m = m; w.rid = r ? r.id : null; w.over = over; w.lastOrn = orn;
-    w.ref = r ? degreeCont(lastById, r.id) : null; w.drift = 0;
-    [w.o1.detune, w.o2.detune].forEach(p => p.setTargetAtTime(0, t, 0.05));
+    w.ref = r ? degreeCont(lastById, r.id) : null; w.drift = 0; w.q = 0;
+    w.deg = r ? (degreeMap(lastById).get(r.id) ?? null) : null;
     windTrace.push({ t: simNow, which, m });
   }
   function windBreathLive(byId) {   // every simulated second: held notes follow their rider's effort and shelter
@@ -310,6 +310,14 @@
         w.over = over;
       }
     }
+  }
+  function driftStep(which, w, m) {      // a clean, lightly tongued change to a drift note, then held
+    const kind = kindOf(which), t = ctx.currentTime + 0.005, f = mtof(soundingMidi(which, kind, m, w.over));
+    [w.o1.frequency, w.o2.frequency].forEach(p => p.cancelScheduledValues(t));
+    w.o1.frequency.setTargetAtTime(f, t, 0.008); w.o2.frequency.setTargetAtTime(2 * f, t, 0.008); w.bp.frequency.setTargetAtTime(f, t, 0.01);
+    const g = w.out.gain.value || 0.1;
+    w.out.gain.cancelScheduledValues(t); w.out.gain.setTargetAtTime(g * 0.6, t, 0.006); w.out.gain.setTargetAtTime(g, t + 0.025, 0.02);
+    w.m = m; windTrace.push({ t: simNow, which, m });
   }
   function windOff(which) { const w = winds[which]; if (w && w.m !== null) { windTrace.push({ t: simNow, which, m: null }); w.out.gain.cancelScheduledValues(ctx.currentTime); w.out.gain.setTargetAtTime(0, ctx.currentTime, 0.15); w.m = null; } }
   const lowerOn = () => $('sndLower').value !== 'off';
@@ -388,17 +396,20 @@
     const xFront = Math.max(...R.map(r => r.x));
     { const fr = byId.get(order[0]); if (fr) leadGroup = fr.group; }
     lastById = byId; simNow = sim.t;
-    // drift: while a whistle holds, its pitch slides (up to ±1.5 semitones) as its rider's place-plus-gap position
-    // changes: dropping back from the riders ahead lowers it, closing up raises it. Five times a simulated second.
+    // drift: while a whistle holds, its note can move by whole steps of the current mode as its rider's
+    // place-plus-gap position changes (dropping back from the riders ahead lowers it, closing up raises it), up to
+    // two steps either way. A step is taken only once the position has moved 1.3 degrees past the current one, so it
+    // cannot flicker, and each drift note is sustained until the next crossing or the next full step.
     if (ctx && on && !scoreActive && (++driftTick % 4 === 0) && $('sndDrift').checked) {
-      const t = ctx.currentTime;
       for (const [which, w] of Object.entries(winds)) {
-        if (w.m === null || w.ref === null || w.ref === undefined) continue;
+        if (w.m === null || w.ref == null || w.deg == null) continue;
         const now = degreeCont(byId, w.rid); if (now === null) continue;
-        const semis = clamp(-(now - w.ref) * 1.7, -1.5, 1.5);       // a degree is about 1.7 semitones
-        if (Math.abs(semis - w.drift) < 0.03) continue;
-        w.drift = semis; [w.o1.detune, w.o2.detune].forEach(p => p.setTargetAtTime(100 * semis, t, 0.25));
-        windTrace.push({ t: sim.t, which, m: w.m + semis });
+        const dd = now - w.ref;                                        // + = further back (lower)
+        let q = w.q;
+        while (dd - q >= 1.3 && q < 2) q++;
+        while (q - dd >= 1.3 && q > -2) q--;
+        if (q === w.q) continue;
+        w.q = q; w.drift = -q; driftStep(which, w, degMidi(w.deg + q));
       }
     }
     let changed = true, guard = 0;
@@ -644,7 +655,7 @@
     pluckAt(m, amp, pan, soft, at) { pluck(m, amp, pan, soft, Math.max(0, at - ctx.currentTime - 0.01)); },
     bellAt(m, amp, pan, id, at) { const d = Math.max(0, at - ctx.currentTime) * 1000; setTimeout(() => bell(m, amp, pan, id, false), d); }
   };
-  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => Object.fromEntries(Object.entries(winds).map(([k, w]) => [k, { m: w.m, gain: +w.out.gain.value.toFixed(3), hz: Math.round(w.o1.frequency.value), over: w.over, orn: w.lastOrn, air: +w.gn.gain.value.toFixed(3), bright: +w.g2.gain.value.toFixed(3) }])), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
+  window.PelotonSound = { audio, reset, step, sample, recent: () => notes.slice(-40), passCause, windState: () => Object.fromEntries(Object.entries(winds).map(([k, w]) => [k, { m: w.m, gain: +w.out.gain.value.toFixed(3), hz: Math.round(w.o1.frequency.value), over: w.over, orn: w.lastOrn, air: +w.gn.gain.value.toFixed(3), bright: +w.g2.gain.value.toFixed(3), q: w.q || 0, detune: Math.round(w.o1.detune.value) }])), stats: () => ({ total, phaseLog: phaseLog.slice() }) };
   document.addEventListener('DOMContentLoaded', init);
   if (document.readyState !== 'loading') init();
   function init() {

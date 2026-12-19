@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peloton Phase Lab with sound</title>
 <meta name="claude:search" content="An agent-based browser simulation of a cycling peloton moving through compact, mixing, stretched and fragmented phases, with a sound layer that turns the live braid of overtakes into music, and a score mode that reads pieces of music as pelotons. Users set pace, gradient and riders, watch PCR, Cx* and phase labels, and hear crossings as bells, the formation as a chord and each phase as a musical mode. A scrolling score shows the braid word.">
-<link rel="stylesheet" href="style.css?v=20261218i">
+<link rel="stylesheet" href="style.css?v=20261218j">
 </head>
 <body>
 <header><div class="hbrand"><a class="brand" href="#">PELOTON / PHASE LAB</a><h1>One group, shifting dynamics through speed</h1></div><p class="deck">A peloton holds together through shared shelter. Raise the pace and riders lose the spare capacity to move up, so the group lines out; raise it further and the weakest cannot hold a wheel, and anyone stuck behind them goes too.</p><a href="#method">About the model</a></header>
@@ -150,7 +150,7 @@
       <label class="check"><input type="checkbox" id="sndOrn" checked> Whistle ornaments from the pass (cut ▲, tap ▼, roll)</label>
       <label class="check"><input type="checkbox" id="sndBreath" checked> Whistle breath from effort and wind</label>
       <label class="check"><input type="checkbox" id="sndGroups" checked> One whistle per group that splits off</label>
-      <label class="check"><input type="checkbox" id="sndDrift" checked> Held notes drift with the rider’s position</label>
+      <label class="check"><input type="checkbox" id="sndDrift" checked> Held notes step with the rider’s position</label>
       <label class="check"><input type="checkbox" id="sndCross" checked> Crossings (plucked notes)</label>
       <label class="check"><input type="checkbox" id="sndPad"> Formation chord on the Cx* beat</label>
       <label class="check"><input type="checkbox" id="sndDrum"> Drum beat from PCR</label>
@@ -184,7 +184,7 @@
     <p><b>Upper voice.</b> With Piccolo or Whistle chosen, the crossing notes in the top octave (D5 up to the front rider's D6, roughly passes among the first four places) are taken by a held wind voice instead of the guitar or bells. It sounds continuously: at each crossing in that octave it glides to the new note and holds it until the next, so it sings the head of the race as one line while the plucked notes below carry the rest of the bunch. Its volume follows the effort of the rider who set the note. The piccolo sounds an octave higher, bright and with vibrato; the whistle is purer and breathier at the written pitch.</p>
     <p><b>Lower voice.</b> A second held piccolo or whistle can take the crossing notes below D5, the rest of the bunch, in the same way: it glides to each new note and holds it until the next. With both voices on, two wind lines run at once, the head of the race on the right and the bunch on the left, and the guitar or bells fall silent for the notes the winds take. The lower piccolo sounds an octave up; the lower whistle plays at written pitch, with notes below D4 moved up an octave, as on a low whistle.</p>
     <p><b>Whistles.</b> By default both voices are whistles, so the overtakes are heard as two held wind lines, and the guitar (or bells) plays only the chords you switch on; set either voice to Off to hear the guitar take its notes. Three things shape the whistles. <i>Ornaments</i> follow how each pass happened, in the manner of Irish whistle playing: an accelerating pass lands with a cut (a flick to the grace note above), a decelerating one with a tap (a flick below), and a burst of three or more passes on one voice within 0.6 simulated seconds becomes a roll; every new note is tongued. <i>Breath</i> follows the rider who set the held note, live, every simulated second: the harder that rider works, the brighter the tone, and above 85 % of its MSO the whistle overblows into its upper octave, as a real whistle does when blown hard; the more exposed the rider is to the wind, the more breath noise. <i>Groups:</i> when a group splits off, passes inside it get a whistle of their own, panned apart, so a breakaway or a dropped group is heard as a separate line; it fades when the group rejoins the front group.</p>
-    <p><b>Whistle split and drift.</b> By default the two whistles split the bunch at its middle: passes in the front half of the places go to the upper whistle, those in the back half to the lower, so both change about equally often (the alternative splits at D5, the top octave against everything below). While a whistle holds a note, the pitch drifts by up to a semitone and a half with the position of the rider who set it, measured as its place plus the open road around it: dropping back from the riders ahead lowers the note, closing up raises it, so even a long hold follows the race. The panel names each whistle's current note and rider (↗ or ↘ while it drifts), and the score draws each whistle as a line: upper red, lower blue, groups grey.</p>
+    <p><b>Whistle split and drift.</b> By default the two whistles split the bunch at its middle: passes in the front half of the places go to the upper whistle, those in the back half to the lower, so both change about equally often (the alternative splits at D5, the top octave against everything below). While a whistle holds a note, the note can drift with the position of the rider who set it, measured as its place plus the open road around it: when the rider drops back from the riders ahead by a full step (with a margin, so it cannot flicker), the whistle moves cleanly down one note of the mode, and closing up moves it up, by up to two notes either way. Each drift note is sustained, steady, until the next crossing or the next full step, so even a long hold follows the race without sliding. The panel names each whistle's current note and rider (↗ or ↘ after it has drifted up or down), and the score draws each whistle as a line: upper red, lower blue, groups grey.</p>
     <p><b>Drum beat from PCR.</b> A synthesised kick, snare and hi-hat keep time like a heart rate under effort: the tempo is 60 + 120 × PCR beats per minute (about 115 at PCR 0.46, 150 at 0.74, 180 at 1), in real time rather than scaled by playback speed. The pattern gets busier at the paper's thresholds: below PCR 0.488 a kick on 1 and 3 with quarter-note hi-hat; between the Scratch quantiles a snare on 2 and 4 and eighth-note hats; above 0.738 a kick on every beat and sixteenth hats; above PCR 1, beyond what riders can sustain, a crash cymbal on each bar.</p>
     <p><b>Phase is mode.</b> Collective acceleration Lydian, compact-static Ionian, compact-convective low output Mixolydian, high output Dorian, collective deceleration Aeolian, stretched Phrygian, stretched-fatigued Locrian, decoupled whole tone. Each change of phase strikes a low gong and appears in the braid word as ‖ and the phase label. A rotating paceline is a periodic braid and you hear it as a repeating figure; convective mixing never quite repeats.</p>
   </details>
@@ -310,13 +310,13 @@
 </section>
 </main>
 <footer>PELOTON PHASE LAB · SOUND LAYER AND SCORE MODE (sound.js, score.js) ADDED DECEMBER 2026 <span>Explore the motion. Question the model.</span></footer>
-<script src="model.js?v=20261218i"></script>
-<script src="app.js?v=20261218i"></script>
-<script src="words.js?v=20261218i"></script>
-<script src="braidwords.js?v=20261218i"></script>
-<script src="sound.js?v=20261218i"></script>
-<script src="scores/samples.js?v=20261218i"></script>
-<script src="scores/orchestra/index.js?v=20261218i"></script>
-<script src="score.js?v=20261218i"></script>
+<script src="model.js?v=20261218j"></script>
+<script src="app.js?v=20261218j"></script>
+<script src="words.js?v=20261218j"></script>
+<script src="braidwords.js?v=20261218j"></script>
+<script src="sound.js?v=20261218j"></script>
+<script src="scores/samples.js?v=20261218j"></script>
+<script src="scores/orchestra/index.js?v=20261218j"></script>
+<script src="score.js?v=20261218j"></script>
 </body>
 </html>
