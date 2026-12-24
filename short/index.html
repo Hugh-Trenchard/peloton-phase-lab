@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peloton Phase Lab: short version</title>
+<meta name="claude:search" content="An interactive overhead simulation of a cycling peloton. Three sliders set the number of riders, the pace and the road grade, and the bunch responds live: mixing, stretching into a line, or splitting into groups. Riders are coloured by how hard they must work to keep up, and the current phase is named above the road view. A short version of the Peloton Phase Lab agent-based model.">
+<!-- Peloton Phase Lab, short version. Same simulation as the full lab (model.js); only riders, pace and grade
+     can be changed, and every other setting is fixed at the full lab's defaults.
+     Copyright (C) 2026 Hugh Trenchard. Licensed under the GNU GPL, version 3 or later; see LICENSE. -->
+<style>
+  :root { --ink:#12343d; --teal:#147d80; --muted:#536d71; --paper:#f4f7f6; --line:#cddbd9; --panel:#edf4f2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: auto; padding: 24px 20px 32px; }
+  .lab { display: grid; grid-template-columns: 1fr 290px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: white; }
+  .stage { padding: 18px 20px; min-width: 0; }
+  .stagehead { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 10px; }
+  .eyebrow { font-size: 12px; letter-spacing: .15em; font-weight: 750; color: var(--teal); margin: 0 0 4px; display: block; }
+  h2 { font: normal 26px/1.15 Georgia, serif; margin: 0; }
+  #clock { font-variant-numeric: tabular-nums; color: var(--teal); }
+  canvas { display: block; width: 100%; }
+  #road { height: 300px; background: #000; border-radius: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; padding: 10px 0 4px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  #explain { font-size: 15px; margin: 8px 0 12px; min-height: 46px; }
+  .transport { display: flex; gap: 9px; }
+  button { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 8px 16px; background: var(--teal); color: white; cursor: pointer; }
+  button.secondary { background: white; color: var(--ink); }
+  button:hover { filter: brightness(.94); }
+  button:focus-visible, input:focus-visible { outline: 3px solid #e5aa45; outline-offset: 3px; }
+  aside { padding: 20px 22px; background: var(--panel); border-left: 1px solid var(--line); }
+  .slider { display: block; font-size: 15px; font-weight: 650; margin-top: 14px; }
+  .slider output { float: right; font-weight: 400; color: var(--teal); font-variant-numeric: tabular-nums; }
+  input[type=range] { display: block; width: 100%; accent-color: var(--teal); margin: 12px 0 4px; }
+  aside p { font-size: 12.5px; color: var(--muted); margin: 4px 0 10px; }
+  .more { font-size: 13px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 18px; }
+  a { color: var(--teal); }
+  @media (max-width: 800px) {
+    .lab { grid-template-columns: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+    #road { height: 240px; }
+  }
+</style>
+</head>
+<body>
+<main>
+<section class="lab" aria-label="Interactive peloton simulation, short version">
+  <div class="stage">
+    <div class="stagehead">
+      <div><span class="eyebrow">LIVE PELOTON</span><h2 id="state">Finding its rhythm</h2></div>
+      <span id="clock">0 s</span>
+    </div>
+    <canvas id="road" aria-label="Overhead view of the riders, travelling left to right, coloured by how hard each rider has to work to keep up"></canvas>
+    <div class="legend">
+      <span><i style="background:#3ccf6e"></i>Easy: could ride this pace in the wind</span>
+      <span><i style="background:#f2c230"></i>Needs a wheel to keep up</span>
+      <span><i style="background:#ff5a4a"></i>Over the limit: cannot hold even a wheel</span>
+    </div>
+    <p id="explain" aria-live="polite">The riders start in two rows and settle into a bunch.</p>
+    <div class="transport">
+      <button id="play">Pause</button>
+      <button id="reset" class="secondary">Restart</button>
+    </div>
+  </div>
+  <aside>
+    <span class="eyebrow">SET THE CONDITIONS</span>
+    <label class="slider">Riders <output id="countOut"></output><input id="count" type="range" min="6" max="60" step="1" value="12"></label>
+    <p>How many riders are in the race. Changing it restarts the run.</p>
+    <label class="slider">Pace <output id="paceOut"></output><input id="pace" type="range" min="25" max="60" step="0.5" value="34"></label>
+    <p>The speed the rider at the front tries to hold.</p>
+    <label class="slider">Grade <output id="gradeOut"></output><input id="grade" type="range" min="-2" max="8" step="0.5" value="0"></label>
+    <p>The road's slope. Uphill makes every rider work harder at the same pace, and drafting helps less.</p>
+    <p class="more">For drafting, tactics, rider strengths, the braid diagram and data export, open the <a href="https://hughtrenchard.ca/peloton-phase-lab/">full Peloton Phase Lab</a>.</p>
+  </aside>
+</section>
+</main>
+
+<script src="model.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const DT = 0.05;              // model step (s), as in the full lab
+  const TRACK_WIDTH = 15;       // road width (m), as in the full lab
+  const ZOOM = 16;              // pixels per metre at most; reduced to fit a long field
+
+  // Fixed settings: the full lab's defaults (Scratch-race MSOs, d = 0.62, tactical waiting on, urge 1.2,
+  // rejoin near the front when below threshold, PCR on the default pace).
+  const FIXED = { d0: 0.62, draft: 'netlogo', reserve: false, lull: true, urge: 1.2, width: TRACK_WIDTH,
+                  epsFloor: 0, rejoin: 'auto', sRule: 'line', pcrBasis: 'scheduled' };
+
+  // Dark view colours, as in the full lab.
+  const TH = { bg: '#000000', road: '#0b0b0b', edge: '#4a4a4a', muted: '#9a9a9a', text: '#e8e8e8',
+               effort: ['#3ccf6e', '#f2c230', '#ff5a4a'], lose: '#ff6a55' };
+  const GROUP_COLOR = ['#2a78d6', '#eb6834', '#1baf7a'];
+  const groupColor = i => GROUP_COLOR[i] || '#8a9a98';
+
+  const PHASE_NAME = {
+    Cs: 'Compact-static', Ccl: 'Compact-convective, low output', Cch: 'Compact-convective, high output',
+    S: 'Stretched', Sf: 'Stretched-fatigued', Da: 'Collective acceleration', Dd: 'Collective deceleration',
+    Dcp: 'Decoupled', Transitional: 'Transitional'
+  };
+  const PHASE_TEXT = {
+    Cs: 'The bunch rides close together and riders mostly hold their places.',
+    Ccl: 'Riders have power to spare, so they keep moving up the sides and swapping places.',
+    Cch: 'The bunch is still mixing, but riders are working harder to move up.',
+    S: 'Few riders can afford to pass in the wind, so the bunch strings out into a line.',
+    Sf: 'The pace has eased, but tired riders still hold their wheels in a line.',
+    Da: 'The whole bunch is speeding up together.',
+    Dd: 'The whole bunch is easing off together.',
+    Dcp: 'The pace is beyond what some riders can hold even in shelter, so the field breaks apart.',
+    Transitional: 'The bunch is changing between phases.'
+  };
+
+  let sim, paused = false, acc = 0, last = 0, nextSample = 1, frameDt = 1 / 60, alpha = 1;
+  let camX = null, camT = null;
+  const trail = { buf: [], last: -1 };
+
+  function cond() {
+    return Object.assign({ speedKmh: +$('pace').value, grade: +$('grade').value }, FIXED);
+  }
+  function labels() {
+    $('countOut').textContent = $('count').value;
+    $('paceOut').textContent = (+$('pace').value).toFixed(1) + ' km/h';
+    const g = +$('grade').value;
+    $('gradeOut').textContent = (g > 0 ? '+' : '') + g.toFixed(1) + ' %';
+  }
+
+  function reset() {
+    const seed = 1 + Math.floor(Math.random() * 99998);
+    sim = new Peloton({ n: +$('count').value, msoMode: 'pool', centre: 300, range: [260, 350], spread: 20,
+                        custom: [], seed, speedKmh: +$('pace').value, width: TRACK_WIDTH });
+    sim.cond = Object.assign(sim.cond, cond());
+    acc = 0; nextSample = 1; paused = false; camX = null; camT = null; trail.buf = []; trail.last = -1;
+    $('play').textContent = 'Pause';
+    labels(); update();
+  }
+
+  function latestPhase() {
+    for (let i = sim.rows.length - 1; i >= 0; i--) if (sim.rows[i].phase) return sim.rows[i];
+    return null;
+  }
+  function update() {
+    $('clock').textContent = Math.floor(sim.t) + ' s';
+    const row = sim.rows.at(-1), ph = latestPhase();
+    $('state').textContent = !row ? 'Finding its rhythm' : ph ? PHASE_NAME[ph.phase] : 'Measuring…';
+    let text = !row ? 'The riders start in two rows and settle into a bunch.' : ph ? PHASE_TEXT[ph.phase] : 'Measuring the bunch…';
+    if (row && row.groups > 1) text += ` The field is in ${row.groups} groups; ${row.leadSize} of ${row.n} riders are in the lead group.`;
+    $('explain').textContent = text;
+  }
+
+  // ---------- Overhead view (as in the full lab's dark view) ----------------------
+  const rx_ = a => (a.px === undefined ? a.x : a.px + (a.x - a.px) * alpha);
+  const ry_ = a => (a.py === undefined ? a.y : a.py + (a.y - a.py) * alpha);
+
+  function canvas(id) {
+    const c = $(id), r = c.getBoundingClientRect(), s = devicePixelRatio || 1;
+    if (c.width !== Math.round(r.width * s) || c.height !== Math.round(r.height * s)) { c.width = Math.round(r.width * s); c.height = Math.round(r.height * s); }
+    const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, r.width, r.height);
+    return [g, r.width, r.height];
+  }
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+  // Rider colour: its PCR at the set pace (PCR = P_front × d / MSO): ≤ d easy, ≤ 1 needs a wheel, > 1 over the limit.
+  function fillFor(a) {
+    const p = Peloton.pcr(Peloton.roadPower(sim.cond.speedKmh / 3.6, sim.cond.grade / 100), sim.cond.d0, a.mso);
+    return p > 1 ? TH.effort[2] : p > sim.cond.d0 ? TH.effort[1] : TH.effort[0];
+  }
+  // A cyclist seen from above, travelling toward +x, drawn to scale (the full lab's cyclist icon).
+  function drawCyclist(g, x, y, m, jersey) {
+    const px = v => Math.max(1, v * m);
+    g.lineCap = 'round';
+    g.strokeStyle = '#7d838c'; g.lineWidth = px(0.045);
+    g.beginPath(); g.moveTo(x - 0.85 * m, y); g.lineTo(x + 0.85 * m, y); g.stroke();
+    g.lineWidth = px(0.035);
+    g.beginPath(); g.moveTo(x + 0.5 * m, y - 0.21 * m); g.lineTo(x + 0.5 * m, y + 0.21 * m); g.stroke();
+    g.strokeStyle = jersey; g.lineWidth = px(0.075);
+    g.beginPath();
+    g.moveTo(x + 0.16 * m, y - 0.17 * m); g.lineTo(x + 0.47 * m, y - 0.19 * m);
+    g.moveTo(x + 0.16 * m, y + 0.17 * m); g.lineTo(x + 0.47 * m, y + 0.19 * m);
+    g.stroke();
+    g.fillStyle = jersey;
+    g.beginPath();
+    g.moveTo(x + 0.2 * m, y);
+    g.bezierCurveTo(x + 0.22 * m, y - 0.2 * m, x + 0.08 * m, y - 0.23 * m, x - 0.05 * m, y - 0.19 * m);
+    g.bezierCurveTo(x - 0.2 * m, y - 0.15 * m, x - 0.3 * m, y - 0.1 * m, x - 0.33 * m, y);
+    g.bezierCurveTo(x - 0.3 * m, y + 0.1 * m, x - 0.2 * m, y + 0.15 * m, x - 0.05 * m, y + 0.19 * m);
+    g.bezierCurveTo(x + 0.08 * m, y + 0.23 * m, x + 0.22 * m, y + 0.2 * m, x + 0.2 * m, y);
+    g.fill();
+    g.fillStyle = '#f1efe9';
+    g.beginPath(); g.ellipse(x + 0.27 * m, y, Math.max(1, 0.13 * m), Math.max(1, 0.1 * m), 0, 0, 7); g.fill();
+    g.lineCap = 'butt'; g.lineWidth = 1;
+  }
+  function recordTrails() {
+    if (sim.t - trail.last < 0.25) return;
+    trail.last = sim.t;
+    const head = Math.max(...sim.riders.map(r => r.x));
+    trail.buf.push({ head, pts: sim.riders.map(r => [r.x - head, r.y]) });
+    if (trail.buf.length > 40) trail.buf.shift();
+  }
+
+  function drawRoad() {
+    const [g, w, h] = canvas('road');
+    const ROADW = sim.road || Peloton.ROAD;
+    const groups = sim.groups;
+    // The view shows the whole field: full-lab zoom while it fits, zooming out as the field spreads.
+    const allX = sim.riders.map(rx_);
+    const lo = Math.min(...allX), hi = Math.max(...allX);
+    const k = Math.min(ZOOM, (w - 60) / Math.max(10, hi - lo + 4), (h - 40) / (2 * ROADW + 2));
+    const target = (lo + hi) / 2 - (w / 2) / k;   // keep the field centred
+    const renderT = sim.t - DT * (1 - alpha);
+    const vMean = sim.riders.reduce((t, r) => t + r.v, 0) / sim.riders.length;
+    if (camX === null || Math.abs(target - camX) > 60) camX = target;
+    else camX += vMean * Math.max(0, renderT - (camT ?? renderT)) + (target - camX) * (1 - Math.exp(-frameDt * 1.5));
+    camT = renderT;
+    const X = x => (x - camX) * k, Y = y => h / 2 + 6 - y * k;
+
+    g.fillStyle = TH.bg; g.fillRect(0, 0, w, h);
+    const top = Y(ROADW + 0.4), bot = Y(-ROADW - 0.4);
+    g.fillStyle = TH.road; g.fillRect(0, top, w, bot - top);
+    // Road edges: 2 m dashes fixed to the ground, so they stream past as the bunch rides.
+    const dashPx = 2 * k, period = 2 * dashPx;
+    g.strokeStyle = TH.edge; g.lineWidth = 1; g.setLineDash([dashPx, dashPx]);
+    g.lineDashOffset = ((camX * k) % period + period) % period;
+    for (const y of [top, bot]) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.setLineDash([]); g.lineDashOffset = 0;
+    // Distance ticks, relative to the race head.
+    const head = Math.max(...allX);
+    const step = k >= 14 ? 5 : k >= 5 ? 10 : 25;
+    g.fillStyle = TH.muted; g.font = '10px system-ui';
+    for (let m = Math.ceil((camX - head) / step) * step; head + m <= camX + w / k; m += step) {
+      const x = X(head + m);
+      g.fillRect(x, bot, 1, 5);
+      if (m !== 0) g.fillText(`${m} m`, x + 3, bot + 13);
+    }
+    g.font = '11px system-ui';
+    g.fillText('travel →', w - 58, 16);
+    // Trails, relative to the race head, so passes show as crossing paths and dropped riders slide back.
+    if (trail.buf.length > 1) {
+      g.lineWidth = Math.max(1, k * 0.08);
+      sim.riders.forEach((a, i) => {
+        g.strokeStyle = fillFor(a); g.globalAlpha = 0.35; g.beginPath();
+        trail.buf.forEach((f, j) => { const px = X(head + f.pts[i][0]), py = Y(f.pts[i][1]); j ? g.lineTo(px, py) : g.moveTo(px, py); });
+        g.lineTo(X(rx_(a)), Y(ry_(a))); g.stroke();
+      });
+      g.globalAlpha = 1;
+    }
+    // Group outlines.
+    groups.forEach((gr, i) => {
+      if (gr.members.length < 2) return;
+      const xs = gr.members.map(rx_), ys = gr.members.map(ry_);
+      const x0 = X(Math.min(...xs)) - 0.8 * k - 3, x1 = X(Math.max(...xs)) + 0.8 * k + 3;
+      const y0 = Y(Math.max(...ys)) - 0.6 * k - 4, y1 = Y(Math.min(...ys)) + 0.6 * k + 4;
+      g.strokeStyle = groupColor(i); g.globalAlpha = 0.75; g.setLineDash([4, 3]);
+      roundRect(g, x0, y0, x1 - x0, y1 - y0, 6); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      g.fillStyle = TH.text; g.font = '600 11px system-ui';
+      g.fillText(`G${i + 1} · ${gr.members.length}`, Math.max(4, x0), y0 - 4);
+    });
+    // Riders.
+    const m = Math.max(2.5, 0.85 * k) / 0.85;
+    for (const a of sim.riders) {
+      const x = X(rx_(a)), y = Y(ry_(a));
+      if (x < -20 || x > w + 20) continue;
+      g.globalAlpha = a.status === 'dropped' ? 0.75 : 1;
+      drawCyclist(g, x, y, m, fillFor(a));
+      g.globalAlpha = 1;
+    }
+  }
+
+  function frame(now) {
+    const elapsed = last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
+    if (elapsed > 0) frameDt = elapsed;
+    if (!paused) {
+      acc += elapsed;
+      while (acc >= DT) {
+        for (const r of sim.riders) { r.px = r.x; r.py = r.y; }
+        sim.step(DT, cond());
+        recordTrails();
+        acc -= DT;
+        if (sim.t + 1e-8 >= nextSample) { sim.sample(); nextSample++; update(); }
+      }
+    }
+    alpha = paused ? 1 : Math.min(1, acc / DT);
+    drawRoad();
+    requestAnimationFrame(frame);
+  }
+
+  $('count').addEventListener('input', labels);
+  $('count').addEventListener('change', reset);
+  $('pace').addEventListener('input', labels);
+  $('grade').addEventListener('input', labels);
+  $('play').addEventListener('click', () => { paused = !paused; $('play').textContent = paused ? 'Play' : 'Pause'; });
+  $('reset').addEventListener('click', reset);
+
+  reset();
+  requestAnimationFrame(frame);
+})();
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

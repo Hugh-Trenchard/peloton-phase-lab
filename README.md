@@ -20,6 +20,7 @@ No installation, server, build step or internet connection is needed. Keep `inde
 
 | File | Contents |
 |---|---|
+| `short/` | Short version: the same model with only riders, pace and grade as controls (self-contained; runs from `short/index.html`) |
 | `index.html` | The page: controls, explanations and model notes |
 | `model.js` | The simulation and all calculations (commented) |
 | `app.js` | Animation, charts, controls, tables and CSV exports |
