@@ -71,7 +71,7 @@
     <p>The speed the rider at the front tries to hold.</p>
     <label class="slider">Grade <output id="gradeOut"></output><input id="grade" type="range" min="-2" max="8" step="0.5" value="0"></label>
     <p>The road's slope. Uphill makes every rider work harder at the same pace, and drafting helps less.</p>
-    <p class="more">For drafting, tactics, rider strengths, the braid diagram and data export, open the <a href="https://hughtrenchard.ca/peloton-phase-lab/">full Peloton Phase Lab</a>.</p>
+    <p class="more" id="more" hidden>For drafting, tactics, rider strengths, the braid diagram and data export, open the <a href="https://hughtrenchard.ca/peloton-phase-lab/">full Peloton Phase Lab</a>.</p>
   </aside>
 </section>
 </main>
@@ -294,6 +294,12 @@
   $('grade').addEventListener('input', labels);
   $('play').addEventListener('click', () => { paused = !paused; $('play').textContent = paused ? 'Play' : 'Pause'; });
   $('reset').addEventListener('click', reset);
+
+  // The link to the full lab shows only when this page is opened on its own. Inside an article
+  // (an iframe), the full lab would open within the article, so the caption carries the link instead.
+  let embedded = true;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  $('more').hidden = embedded;
 
   reset();
   requestAnimationFrame(frame);
